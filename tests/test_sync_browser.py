@@ -221,3 +221,17 @@ def test_parse_activity_dates():
     assert sync.parse_activity_dates(["1/2/2026"], lang="ro") == ["2026-02-01"]
     with pytest.raises(sync.SyncError):
         sync.parse_activity_dates(["March 14"])
+
+
+def test_parse_leaving_date():
+    from datetime import date
+
+    today = date(2027, 11, 29)
+    assert sync.parse_leaving_date("December 31", today) == date(2027, 12, 31)
+    assert sync.parse_leaving_date("January 5", today) == date(2028, 1, 5)  # month already past => next year
+    assert sync.parse_leaving_date("November 29", today) == date(2027, 11, 29)
+    # A leap day without a year used to crash sync: strptime assumed 1900, which has no Feb 29.
+    assert sync.parse_leaving_date("February 29", today) == date(2028, 2, 29)
+    assert sync.parse_leaving_date("March 14, 2027", today) == date(2027, 3, 14)
+    assert sync.parse_leaving_date("February 29", date(2026, 1, 10)) is None  # 2026 has no leap day
+    assert sync.parse_leaving_date("Smarch 3", today) is None

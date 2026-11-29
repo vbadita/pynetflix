@@ -13,7 +13,7 @@ Install the extra first:  pip install "pynetflix[sync]" && playwright install ch
 import re
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from . import db
@@ -242,6 +242,25 @@ def _collect_viewing_activity(page, url: str, max_pages: int, pin_wait_ms: int |
     return items
 
 
+def parse_leaving_date(text: str, today: date | None = None) -> date | None:
+    """Read the date from a "Last day to watch" notice ("March 14" or "March 14, 2027").
+
+    Without a year, the notice is about the next such date: a month earlier than this one
+    means next year. The year is put in before parsing, because ``strptime`` would otherwise
+    assume 1900 and reject February 29. Returns None for text that isn't a real date, so one
+    odd notice doesn't abort the whole sync."""
+    text = text.strip()
+    try:
+        if "," in text:
+            return datetime.strptime(text, "%B %d, %Y").date()
+        month_name, day = text.split()
+        month = datetime.strptime(month_name, "%B").month
+        today = today or datetime.now().date()
+        return date(today.year + (month < today.month), month, int(day))
+    except ValueError:
+        return None
+
+
 def _check_leaving(conn: sqlite3.Connection, page, limit: int) -> int:
     """Read Netflix's "Last day to watch" notice from title pages of available titles."""
     rows = conn.execute(
@@ -255,14 +274,11 @@ def _check_leaving(conn: sqlite3.Connection, page, limit: int) -> int:
         m = _LEAVING_RE.search(page.content())
         if not m:
             continue
-        text = m.group(1)
-        fmt = "%B %d, %Y" if "," in text else "%B %d"
-        leaving = datetime.strptime(text, fmt)
-        if "," not in text:
-            now = datetime.now()
-            leaving = leaving.replace(year=now.year + (leaving.month < now.month))
+        leaving = parse_leaving_date(m.group(1))
+        if leaving is None:
+            continue
         with conn:
-            record_leaving_notice(conn, r["id"], leaving.date().isoformat())
+            record_leaving_notice(conn, r["id"], leaving.isoformat())
         found += 1
     return found
 
