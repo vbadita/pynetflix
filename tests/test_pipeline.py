@@ -110,6 +110,32 @@ def test_movie_with_colon_reclassified_as_series(conn):
         path.unlink()
 
 
+def test_reclassified_movie_keeps_details_of_a_duplicate_watch(conn):
+    from pynetflix import db
+    from pynetflix.parsing import ParsedTitle
+
+    # The series episode is already known (e.g. from sync, no duration); the data export's copy
+    # of the same watch was parsed as the movie "Our Planet: One Planet" with full details.
+    profile_id = db.get_or_create_profile(conn, "Valentin")
+    with conn:
+        episode = ParsedTitle(name="Our Planet", kind="series", episode_title="One Planet")
+        db.upsert_viewing(conn, profile_id=profile_id, title_id=db.get_or_create_title(conn, episode),
+                          parsed=episode, raw_title="Our Planet: One Planet", watched_on="2024-06-01",
+                          source="sync")
+        movie = ParsedTitle(name="Our Planet: One Planet", kind="movie")
+        db.upsert_viewing(conn, profile_id=profile_id, title_id=db.get_or_create_title(conn, movie),
+                          parsed=movie, raw_title="Our Planet: One Planet", watched_on="2024-06-01",
+                          source="export", watched_at="2024-06-01T21:00:00Z", duration_seconds=2900,
+                          device="Smart TV", country="RO")
+    r = enrich_titles(conn, FakeTMDB(), "RO")
+    assert r.reclassified == 1
+    [v] = stats.history(conn, profile="Valentin")
+    assert v["title"] == "Our Planet" and v["kind"] == "series" and v["episode_title"] == "One Planet"
+    assert v["duration_seconds"] == 2900
+    assert v["watched_at"] == "2024-06-01T21:00:00Z"
+    assert v["device"] == "Smart TV"
+
+
 def test_csv_import_skips_bad_dates(conn, tmp_path):
     # One blank and one garbled date used to make format detection fail, or abort the import
     # half way (rolling back every good row) with a ValueError.

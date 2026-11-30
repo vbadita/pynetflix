@@ -292,7 +292,9 @@ def merge_movie_into_series(conn: sqlite3.Connection, title_id: int) -> int | No
         clash = conn.execute("SELECT id FROM viewings WHERE profile_id = ? AND dedup_key = ?",
                              (v["profile_id"], key)).fetchone()
         if clash:
-            conn.execute("DELETE FROM viewings WHERE id = ?", (v["id"],))
+            # The same watch is already on the series (e.g. from sync): keep the richer details
+            # (start time, duration, device) this copy may carry instead of just dropping it.
+            _merge_viewing(conn, v, clash["id"])
         else:
             conn.execute("UPDATE viewings SET title_id = ?, episode_title = ?, dedup_key = ? WHERE id = ?",
                          (series_id, episode, key, v["id"]))
