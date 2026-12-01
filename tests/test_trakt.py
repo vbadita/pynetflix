@@ -10,9 +10,10 @@ from pynetflix.importers import import_data_export
 
 
 class FakeResponse:
-    def __init__(self, status_code=200, body=None):
+    def __init__(self, status_code=200, body=None, headers=None):
         self.status_code = status_code
         self._body = body if body is not None else {}
+        self.headers = headers or {}
 
     def json(self):
         return self._body
@@ -94,6 +95,29 @@ def test_push_history_http_error(conn, tmp_path):
     session = FakeSession(default=FakeResponse(status_code=500))
     with pytest.raises(RuntimeError):
         make_trakt(tmp_path, session).push_history(conn)
+
+
+def test_push_history_waits_out_rate_limit(conn, tmp_path, monkeypatch):
+    enriched(conn)
+    sleeps = []
+    monkeypatch.setattr(exporters.time, "sleep", sleeps.append)
+    ok = FakeResponse(body={"added": {"movies": 1, "episodes": 0}})
+    session = FakeSession(responses=[ok, FakeResponse(status_code=429, headers={"Retry-After": "1"}),
+                                     FakeResponse(status_code=429, headers={"Retry-After": "bogus"})],
+                          default=ok)
+    result = make_trakt(tmp_path, session).push_history(conn, batch=1)
+    assert sleeps == [1.0, 2.0]  # Retry-After honoured; unreadable value falls back to backoff
+    assert session.calls[1] == session.calls[2] == session.calls[3]  # same batch re-sent
+    assert result["movies"] == len(session.calls) - 2  # nothing lost or counted twice
+
+
+def test_push_history_gives_up_on_persistent_rate_limit(conn, tmp_path, monkeypatch):
+    enriched(conn)
+    monkeypatch.setattr(exporters.time, "sleep", lambda s: None)
+    session = FakeSession(default=FakeResponse(status_code=429))
+    with pytest.raises(RuntimeError, match="429"):
+        make_trakt(tmp_path, session).push_history(conn)
+    assert len(session.calls) == exporters.RATE_LIMIT_RETRIES + 1
 
 
 def test_login_device_flow(tmp_path, monkeypatch):
