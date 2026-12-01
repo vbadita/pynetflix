@@ -9,10 +9,14 @@ from pathlib import Path
 
 import requests
 
+from .tmdb import retry_after_seconds
+
 TRAKT_API = "https://api.trakt.tv"
 TRAKT_REDIRECT_URI = "urn:ietf:wg:oauth:2.0:oob"  # what device-flow apps use
 TOKEN_REFRESH_MARGIN = 3600  # refresh this many seconds before the access token expires
 DEVICE_SLOW_DOWN_SECONDS = 5  # RFC 8628: add this to the poll interval on "slow down"
+# Trakt allows about one authenticated POST per second and answers 429 + Retry-After beyond that.
+RATE_LIMIT_RETRIES = 5
 # Final answers from Trakt's device token endpoint (anything else unexpected is raised as-is).
 DEVICE_CODE_ERRORS = {
     404: "the device code is invalid",
@@ -120,6 +124,18 @@ class Trakt:
         self._save_token(new)
         return new
 
+    def _post_with_retry(self, url: str, payload: dict) -> requests.Response:
+        """POST, waiting out Trakt's rate limit (429) instead of failing a long push halfway."""
+        for attempt in range(RATE_LIMIT_RETRIES):
+            resp = self.session.post(url, json=payload)
+            if resp.status_code != 429:
+                break
+            time.sleep(retry_after_seconds(resp.headers.get("Retry-After"), 2 ** attempt))
+        else:
+            resp = self.session.post(url, json=payload)
+        resp.raise_for_status()
+        return resp
+
     def _auth(self) -> None:
         if not self.token_path.exists():
             raise RuntimeError("Not logged in to Trakt. Run: pynetflix trakt login")
@@ -161,9 +177,8 @@ class Trakt:
                         for s in shows.values()]
         added = {"movies": 0, "episodes": 0}
         for i in range(0, max(len(movies), len(show_payload)), batch):
-            resp = self.session.post(f"{TRAKT_API}/sync/history", json={
+            resp = self._post_with_retry(f"{TRAKT_API}/sync/history", {
                 "movies": movies[i:i + batch], "shows": show_payload[i:i + batch]})
-            resp.raise_for_status()
             body = resp.json().get("added", {})
             added["movies"] += body.get("movies", 0)
             added["episodes"] += body.get("episodes", 0)
