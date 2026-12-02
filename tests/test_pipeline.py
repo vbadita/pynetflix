@@ -231,6 +231,25 @@ def test_my_list_import_flags_removed(conn, tmp_path):
     assert import_my_list(conn, tmp_path / "nothing.csv") == 0
 
 
+def test_my_list_reimport_drops_removed_entries(conn, tmp_path):
+    from pynetflix.importers import import_my_list
+    header = "Profile Name,Title Name,Country,Utc Title Add Date\n"
+    first = tmp_path / "first" / "MyList.csv"
+    first.parent.mkdir()
+    first.write_text(header + "Valentin,Dark,RO,2024-01-05 10:00:00\n"
+                     "Valentin,Our Planet,RO,2024-02-06 11:00:00\n"
+                     "Kids,Puss in Boots,RO,2024-02-06 11:00:00\n", encoding="utf-8")
+    assert import_my_list(conn, first) == 3
+    # A later export: Valentin took Dark off My List; Kids isn't in this file at all.
+    later = tmp_path / "later" / "MyList.csv"
+    later.parent.mkdir()
+    later.write_text(header + "Valentin,Our Planet,RO,2024-02-06 11:00:00\n"
+                     "Valentin,Ozark,RO,2024-03-01 09:00:00\n", encoding="utf-8")
+    assert import_my_list(conn, later) == 2
+    assert sorted(r["title"] for r in stats.my_list(conn, profile="Valentin")) == ["Our Planet", "Ozark"]
+    assert [r["title"] for r in stats.my_list(conn, profile="Kids")] == ["Puss in Boots"]
+
+
 def test_export_skips_malformed_rows(conn, tmp_path):
     f = tmp_path / "ViewingActivity.csv"
     f.write_text(
