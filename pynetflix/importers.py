@@ -128,11 +128,16 @@ def import_ratings(conn: sqlite3.Connection, path: Path | str) -> int:
 
 
 def import_my_list(conn: sqlite3.Connection, path: Path | str) -> int:
-    """Import "My List" from the export's MyList.csv. Returns how many entries were stored."""
+    """Import "My List" from the export's MyList.csv. Returns how many entries were stored.
+
+    The export holds each profile's whole current list, so a profile's list is replaced, not
+    merged: titles taken off My List since an earlier import drop out. Profiles missing from
+    the file (e.g. one whose list is empty) are left alone."""
     f = _open_export_csv(Path(path), "MyList.csv")
     if f is None:
         return 0
     stored = 0
+    cleared: set[int] = set()
     with f, conn:
         for r in csv.DictReader(f):
             name = (r.get("Title Name") or "").strip()
@@ -142,6 +147,9 @@ def import_my_list(conn: sqlite3.Connection, path: Path | str) -> int:
             parsed = parse_title(name)
             title_id = db.get_or_create_title(conn, parsed)
             profile_id = db.get_or_create_profile(conn, profile)
+            if profile_id not in cleared:
+                conn.execute("DELETE FROM my_list WHERE profile_id = ?", (profile_id,))
+                cleared.add(profile_id)
             added_at = (r.get("Utc Title Add Date") or "").strip() or None
             conn.execute(
                 "INSERT INTO my_list (profile_id, title_id, added_at) VALUES (?, ?, ?) "
