@@ -614,3 +614,44 @@ def test_tmdb_gives_up_after_repeated_429_with_a_request_error(monkeypatch):
     client = tmdb_mod.TMDB("k" * 32, session=_Session([_Resp(429, {"Retry-After": "x"})] * 4))
     with pytest.raises(requests.RequestException):
         client.search("Dark", "series")
+
+
+def test_check_leaving_drops_a_withdrawn_notice(conn, monkeypatch):
+    from types import SimpleNamespace
+
+    from pynetflix import db, sync
+    from pynetflix.availability import leaving_soon
+
+    import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    ids = {}
+    for i, name in enumerate(["dark", "the irishman"], start=1):
+        ids[name] = conn.execute("SELECT id FROM titles WHERE normalized_name = ?", (name,)).fetchone()[0]
+        conn.execute("UPDATE titles SET netflix_id = ? WHERE id = ?", (i, ids[name]))
+    record_leaving_notice(conn, ids["dark"], "2024-07-15")
+    record_leaving_notice(conn, ids["the irishman"], "2024-07-20")
+    conn.commit()
+    monkeypatch.setattr(db, "today", lambda: "2024-07-01")
+
+    class Page:
+        """Title 1 (Dark) was renewed: its page loads without a notice. Title 2's page fails."""
+        def goto(self, url):
+            self.netflix_id = int(url.rsplit("/", 1)[1])
+            return SimpleNamespace(ok=self.netflix_id == 1)
+
+        def wait_for_load_state(self, state):
+            pass
+
+        def content(self):
+            return "<html><body>Watch now</body></html>"
+
+    assert sync._check_leaving(conn, Page(), limit=10) == 0
+    # The renewed title stops showing as leaving; an error page is not taken as a renewal.
+    assert [t["name"] for t in leaving_soon(conn)] == ["The Irishman"]
+
+    # A past date is kept: it may still be the exact day the title left.
+    record_leaving_notice(conn, ids["the irishman"], "2024-06-20")
+    conn.commit()
+    monkeypatch.setattr(Page, "goto", lambda self, url: SimpleNamespace(ok=True))
+    sync._check_leaving(conn, Page(), limit=10)
+    leaving = conn.execute("SELECT netflix_leaving_on FROM titles WHERE id = ?", (ids["the irishman"],))
+    assert leaving.fetchone()[0] == "2024-06-20"

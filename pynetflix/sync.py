@@ -262,17 +262,26 @@ def parse_leaving_date(text: str, today: date | None = None) -> date | None:
 
 
 def _check_leaving(conn: sqlite3.Connection, page, limit: int) -> int:
-    """Read Netflix's "Last day to watch" notice from title pages of available titles."""
+    """Read Netflix's "Last day to watch" notice from title pages of available titles.
+
+    When a title page that loaded fine no longer shows a notice for a date that hasn't come yet,
+    Netflix renewed the title: the old date is dropped so it stops showing up as leaving soon
+    (and can't later be taken for the day it was removed)."""
     rows = conn.execute(
-        "SELECT id, netflix_id FROM titles WHERE netflix_id IS NOT NULL AND netflix_status != 'removed' "
+        "SELECT id, netflix_id, netflix_leaving_on FROM titles "
+        "WHERE netflix_id IS NOT NULL AND netflix_status != 'removed' "
         "ORDER BY (SELECT MAX(watched_on) FROM viewings v WHERE v.title_id = titles.id) DESC LIMIT ?",
         (limit,)).fetchall()
     found = 0
+    today = db.today()
     for r in rows:
-        page.goto(f"{NETFLIX}/title/{r['netflix_id']}")
+        resp = page.goto(f"{NETFLIX}/title/{r['netflix_id']}")
         page.wait_for_load_state("domcontentloaded")
         m = _LEAVING_RE.search(page.content())
         if not m:
+            if resp is not None and resp.ok and (r["netflix_leaving_on"] or "") >= today:
+                with conn:
+                    record_leaving_notice(conn, r["id"], None)
             continue
         leaving = parse_leaving_date(m.group(1))
         if leaving is None:

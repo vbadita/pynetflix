@@ -60,7 +60,8 @@ def record_availability(conn: sqlite3.Connection, title_id: int, country: str, a
     )
 
 
-def record_leaving_notice(conn: sqlite3.Connection, title_id: int, leaving_on: str) -> None:
+def record_leaving_notice(conn: sqlite3.Connection, title_id: int, leaving_on: str | None) -> None:
+    """Store an announced last day to watch, or clear it (None) when the notice is withdrawn."""
     conn.execute("UPDATE titles SET netflix_leaving_on = ? WHERE id = ?", (leaving_on, title_id))
 
 
