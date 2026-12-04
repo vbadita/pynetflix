@@ -66,7 +66,8 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("export", help="write the full history to CSV or JSON (includes removed_from_netflix)")
     p.add_argument("out", type=Path)
     p.add_argument("--format", choices=["csv", "json"], help="default: from the file extension, else csv")
-    p.add_argument("--profile")
+    p.add_argument("--profile"); p.add_argument("--since"); p.add_argument("--until")
+    p.add_argument("--kind", choices=["movie", "series"])
 
     p = sub.add_parser("ratings", help="your thumbs up/down ratings (from the data export)")
     p.add_argument("--profile")
@@ -209,7 +210,8 @@ def main(argv: list[str] | None = None) -> None:
         _print(stats.search(conn, " ".join(args.query), limit=args.limit))
 
     elif args.cmd == "export":
-        rows = stats.history(conn, profile=args.profile, limit=10_000_000)
+        rows = stats.history(conn, profile=args.profile, since=args.since, until=args.until,
+                             kind=args.kind, limit=10_000_000)
         fmt = args.format or ("json" if args.out.suffix.lower() == ".json" else "csv")
         with open(args.out, "w", newline="", encoding="utf-8") as f:
             if fmt == "json":
