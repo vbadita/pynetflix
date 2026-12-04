@@ -75,6 +75,18 @@ def test_cli_export_json_and_api_csv(tmp_path):
     assert "removed_from_netflix" in csv_rows[0]
 
 
+def test_cli_export_filters_like_history(tmp_path):
+    path, _ = _seeded(tmp_path)
+    out = tmp_path / "slice.json"
+    cli.main(["--db", str(path), "export", str(out), "--since", "2024-02-02", "--until", "2024-03-31"])
+    rows = json.loads(out.read_text())
+    assert rows and all("2024-02-02" <= r["watched_on"] <= "2024-03-31" for r in rows)
+    assert {r["title"] for r in rows} == {"The Irishman", "Dark"}
+    cli.main(["--db", str(path), "export", str(out), "--kind", "movie", "--profile", "Valentin"])
+    rows = json.loads(out.read_text())
+    assert [(r["profile"], r["title"]) for r in rows] == [("Valentin", "The Irishman")]
+
+
 def test_letterboxd_and_report(tmp_path):
     _, conn = _seeded(tmp_path)
     out = tmp_path / "lb.csv"

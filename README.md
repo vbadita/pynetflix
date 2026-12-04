@@ -41,6 +41,7 @@ pynetflix enrich
 pynetflix removed                    # what you watched that's no longer on Netflix
 pynetflix export history.csv         # full history incl. the removed_from_netflix column
 pynetflix export history.json        # same, as JSON (or pass --format json)
+pynetflix export 2025.csv --since 2025-01-01 --until 2025-12-31 --kind movie   # just a slice
 pynetflix wrapped --year 2026 --html wrapped.html
 pynetflix serve                      # REST API on http://127.0.0.1:8000 (docs at /docs)
 ```
@@ -114,7 +115,7 @@ your imported data-export viewings (falling back to `US` when there are none).
 | `watch` | Daily routine: sync (if logged in) + check availability, then report what newly left / is leaving soon |
 | `removed` / `leaving` | Titles that left Netflix / have an announced last day |
 | `search` | Find titles by name, cast member or genre (`pynetflix search crime scorsese`); API: `/search?q=`; MCP: `search_titles` |
-| `history` / `export` | Query or dump your history (`export` writes CSV or JSON; the API serves CSV at `/export.csv`) |
+| `history` / `export` | Query or dump your history (`export` writes CSV or JSON and takes the same `--profile`/`--since`/`--until`/`--kind` filters as `history`; the API serves CSV at `/export.csv`) |
 | `ratings` | Your thumbs down / up / "love this" ratings, imported from the data export |
 | `my-list` | Your Netflix "My List" (imported from the data export's `MyList.csv`), flagging titles that left Netflix (`--removed` for only those); re-importing a newer export replaces each profile's list; API: `/my-list` |
 | `wrapped` | Spotify-Wrapped-style recap per year or month, with a shareable HTML page |
