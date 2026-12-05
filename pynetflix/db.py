@@ -127,6 +127,12 @@ def connect(path: Path | str) -> sqlite3.Connection:
         with conn:
             _migrate_to_unicode_keys(conn)
             conn.execute("PRAGMA user_version = 2")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+        with conn:
+            # Older versions turned an unknown duration into 0 whenever a viewing was merged
+            # (a CSV re-import, a daily sync), so exports showed "0 seconds" for those rows.
+            conn.execute("UPDATE viewings SET duration_seconds = NULL WHERE duration_seconds = 0")
+            conn.execute("PRAGMA user_version = 3")
     return conn
 
 
@@ -170,11 +176,11 @@ def _merge_viewing(conn: sqlite3.Connection, v: sqlite3.Row, into_id: int) -> No
     conn.execute(
         """UPDATE viewings SET
                watched_at = COALESCE(MIN(watched_at, ?), watched_at, ?),
-               duration_seconds = MAX(COALESCE(duration_seconds, 0), COALESCE(?, 0)),
+               duration_seconds = COALESCE(MAX(duration_seconds, ?), duration_seconds, ?),
                episode_number = COALESCE(episode_number, ?),
                device = COALESCE(device, ?), country = COALESCE(country, ?)
            WHERE id = ?""",
-        (v["watched_at"], v["watched_at"], v["duration_seconds"], v["episode_number"],
+        (v["watched_at"], v["watched_at"], v["duration_seconds"], v["duration_seconds"], v["episode_number"],
          v["device"], v["country"], into_id))
     conn.execute("DELETE FROM viewings WHERE id = ?", (v["id"],))
 
@@ -336,8 +342,9 @@ def upsert_viewing(conn: sqlite3.Connection, *, profile_id: int, title_id: int,
         ON CONFLICT (profile_id, dedup_key) DO UPDATE SET
             watched_at       = COALESCE(MIN(viewings.watched_at, excluded.watched_at),
                                         viewings.watched_at, excluded.watched_at),
-            duration_seconds = MAX(COALESCE(viewings.duration_seconds, 0),
-                                   COALESCE(excluded.duration_seconds, 0)),
+            -- MAX() is NULL if either side is: keep "unknown" as NULL, not 0 seconds.
+            duration_seconds = COALESCE(MAX(viewings.duration_seconds, excluded.duration_seconds),
+                                        viewings.duration_seconds, excluded.duration_seconds),
             episode_number   = COALESCE(viewings.episode_number, excluded.episode_number),
             device           = COALESCE(viewings.device, excluded.device),
             country          = COALESCE(viewings.country, excluded.country)

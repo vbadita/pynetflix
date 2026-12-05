@@ -25,6 +25,44 @@ def test_csv_import_is_idempotent(conn):
     assert r.added == 0 and r.merged == 7
 
 
+def test_reimport_keeps_unknown_duration_unknown(conn):
+    # The Viewing Activity CSV has no durations. Merging a re-import (or a sync of the same
+    # day) used to store 0 seconds, so exports said the episode was watched for 0 seconds.
+    import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    assert {h["duration_seconds"] for h in stats.history(conn)} == {None}
+
+
+def test_merge_keeps_the_known_duration(conn):
+    from pynetflix import db
+    from pynetflix.parsing import ParsedTitle
+
+    profile_id = db.get_or_create_profile(conn, "Valentin")
+    parsed = ParsedTitle(name="Dark", kind="series", season_number=1, episode_title="Secrets")
+    title_id = db.get_or_create_title(conn, parsed)
+    for seconds in (None, 1500, None, 900):
+        db.upsert_viewing(conn, profile_id=profile_id, title_id=title_id, parsed=parsed,
+                          raw_title="Dark: Season 1: Secrets", watched_on="2024-01-01", source="sync",
+                          duration_seconds=seconds)
+    [v] = stats.history(conn)
+    assert v["duration_seconds"] == 1500
+
+
+def test_connect_clears_zero_durations_left_by_older_versions(tmp_path):
+    from pynetflix import db
+
+    path = tmp_path / "old.db"
+    old = db.connect(path)
+    import_viewing_activity_csv(old, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    with old:
+        old.execute("UPDATE viewings SET duration_seconds = 0")
+        old.execute("PRAGMA user_version = 2")
+    old.close()
+    conn = db.connect(path)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert {h["duration_seconds"] for h in stats.history(conn)} == {None}
+
+
 def test_export_merges_with_csv(conn):
     import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
     r = import_data_export(conn, FIXTURES / "netflix-report.zip")
@@ -553,7 +591,7 @@ def test_connect_rebuilds_ascii_only_keys(tmp_path, monkeypatch):
     assert sqlite3.connect(path).execute("SELECT COUNT(*) FROM titles").fetchone()[0] == 3
 
     conn = db.connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 2
     names = sorted((t["name"], t["view_count"]) for t in stats.titles(conn))
     assert names == [("Élite", 1), ("千と千尋の神隠し", 1), ("기생충", 1), ("오징어 게임", 1)]
     # Re-importing lines up with the migrated rows, and brings back the episode that was lost.
