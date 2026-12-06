@@ -53,7 +53,7 @@ def detect_date_format(values: list[str]) -> str:
         except ValueError:
             continue
     raise ValueError(f"Could not recognise date format in values like {values[:3]!r}; "
-                     "pass date_format explicitly")
+                     "pass date_format explicitly (--date-format on the command line)")
 
 
 def import_viewing_activity_csv(conn: sqlite3.Connection, path: Path | str, profile: str,

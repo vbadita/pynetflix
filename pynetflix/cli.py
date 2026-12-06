@@ -119,18 +119,21 @@ def main(argv: list[str] | None = None) -> None:
         if not args.file.exists():
             sys.exit(f"File not found: {args.file}")
         is_export = args.file.suffix.lower() == ".zip" or args.file.name == "ViewingActivity.csv"
-        if is_export:
-            result = importers.import_data_export(conn, args.file)
-            rated = importers.import_ratings(conn, args.file)
-            if rated:
-                print(f"{rated} ratings imported")
-            listed = importers.import_my_list(conn, args.file)
-            if listed:
-                print(f"{listed} My List entries imported")
-        else:
-            if not args.profile:
-                sys.exit("Viewing Activity CSVs don't include the profile name: pass --profile NAME")
-            result = importers.import_viewing_activity_csv(conn, args.file, args.profile, args.date_format)
+        if not is_export and not args.profile:
+            sys.exit("Viewing Activity CSVs don't include the profile name: pass --profile NAME")
+        try:
+            if is_export:
+                result = importers.import_data_export(conn, args.file)
+                rated = importers.import_ratings(conn, args.file)
+                if rated:
+                    print(f"{rated} ratings imported")
+                listed = importers.import_my_list(conn, args.file)
+                if listed:
+                    print(f"{listed} My List entries imported")
+            else:
+                result = importers.import_viewing_activity_csv(conn, args.file, args.profile, args.date_format)
+        except ValueError as e:  # no ViewingActivity.csv in the ZIP, unrecognised date format
+            sys.exit(f"Import failed: {e}")
         print(result)
 
     elif args.cmd == "login":

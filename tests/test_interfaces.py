@@ -2,6 +2,7 @@ import asyncio
 import csv
 import io
 import json
+import zipfile
 
 import pytest
 from conftest import FIXTURES, FakeTMDB
@@ -204,3 +205,23 @@ def test_wrapped_rejects_out_of_range_periods(tmp_path):
         with pytest.raises(SystemExit) as exc:
             cli.main(["--db", str(path), "wrapped", *argv])
         assert exc.value.code != 0
+
+
+def test_cli_import_reports_bad_files_without_a_traceback(tmp_path):
+    path = tmp_path / "db.sqlite"
+    bad_dates = tmp_path / "NetflixViewingHistory.csv"
+    bad_dates.write_text("Title,Date\nDark: Season 1: Secrets,yesterday\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "import", str(bad_dates), "--profile", "Valentin"])
+    assert "Import failed: Could not recognise date format" in str(exc.value)
+    assert "--date-format" in str(exc.value)
+
+    no_activity = tmp_path / "export.zip"
+    with zipfile.ZipFile(no_activity, "w") as zf:
+        zf.writestr("CONTENT_INTERACTION/Ratings.csv", "Profile Name,Title Name,Thumbs Value\n")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "import", str(no_activity)])
+    assert str(exc.value) == "Import failed: No ViewingActivity.csv found in the export"
+
+    with pytest.raises(SystemExit, match="pass --profile NAME"):
+        cli.main(["--db", str(path), "import", str(bad_dates)])
