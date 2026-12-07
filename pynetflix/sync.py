@@ -314,8 +314,16 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
         page = context.new_page()
 
         targets = _discover_profiles(page)
-        if profiles:
-            targets = [t for t in targets if t[0] in profiles]
+        if profiles and targets:
+            wanted = {p.casefold() for p in profiles}
+            matched = [t for t in targets if t[0].casefold() in wanted]
+            if not matched:
+                # Don't fall back to the active profile: that would file its history under a
+                # name it doesn't have (a typo, or "kids" for "Kids") as a brand-new profile.
+                browser.close()
+                raise SyncError(f"No profile named {', '.join(map(repr, profiles))} on this account. "
+                                f"Profiles: {', '.join(n for n, _ in targets)}")
+            targets = matched
         if not targets:
             # Couldn't read the profile list; fall back to whichever profile is active.
             targets = [((profiles or ["default"])[0], None)]

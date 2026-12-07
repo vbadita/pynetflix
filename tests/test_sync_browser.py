@@ -235,3 +235,31 @@ def test_parse_leaving_date():
     assert sync.parse_leaving_date("March 14, 2027", today) == date(2027, 3, 14)
     assert sync.parse_leaving_date("February 29", date(2026, 1, 10)) is None  # 2026 has no leap day
     assert sync.parse_leaving_date("Smarch 3", today) is None
+
+
+def test_sync_profile_filter_is_case_insensitive_and_rejects_unknown_names(tmp_path, monkeypatch):
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps({"cookies": [], "origins": []}))
+    visited = []
+
+    def handler(route):
+        url = route.request.url
+        if url.endswith("/account/profiles"):
+            return route.fulfill(body=PROFILES_HTML, content_type="text/html")
+        if "/settings/viewed/" in url or url.endswith("/viewingactivity"):
+            visited.append(url)
+            return route.fulfill(body=ACTIVITY_HTML, content_type="text/html")
+        return route.fulfill(status=404, body="")
+
+    monkeypatch.setattr(sync, "_playwright", lambda: _wrapped(handler))
+    conn = db.connect(tmp_path / "f.db")
+    r = sync.sync(conn, session, profiles=["kids"])
+    assert r.profiles == ["Kids (1 items)"]
+    assert [p["name"] for p in stats.profiles(conn)] == ["Kids"]
+
+    # A name that isn't on the account must not sync the active profile under that name.
+    visited.clear()
+    with pytest.raises(sync.SyncError, match="No profile named 'Kidz'.*Valentin, Kids"):
+        sync.sync(conn, session, profiles=["Kidz"])
+    assert visited == []
+    assert [p["name"] for p in stats.profiles(conn)] == ["Kids"]
