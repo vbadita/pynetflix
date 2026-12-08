@@ -119,7 +119,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return render_wrapped(w, links=_wrapped_links(w))
 
     @app.get("/abandoned")
-    def get_abandoned(profile: str | None = None, idle_days: int = 60):
+    def get_abandoned(profile: str | None = None, idle_days: int = Query(60, ge=0)):
         return stats.abandoned(conn, profile=profile, idle_days=idle_days)
 
     @app.get("/shared")

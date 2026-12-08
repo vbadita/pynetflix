@@ -14,7 +14,7 @@ from pynetflix.enrich import enrich_titles
 from pynetflix.exporters import export_letterboxd
 from pynetflix.importers import import_data_export
 from pynetflix.report import render_wrapped
-from pynetflix.stats import wrapped
+from pynetflix.stats import abandoned, wrapped
 from pynetflix.sync import item_to_parsed
 
 
@@ -206,6 +206,23 @@ def test_wrapped_rejects_out_of_range_periods(tmp_path):
             cli.main(["--db", str(path), "wrapped", *argv])
         assert exc.value.code != 0
 
+
+def test_abandoned_rejects_negative_and_handles_huge_idle_days(tmp_path):
+    path, conn = _seeded(tmp_path)
+    # A negative idle window put the cutoff in the future, listing every series as abandoned.
+    with pytest.raises(ValueError):
+        abandoned(conn, idle_days=-1)
+    assert [a["title"] for a in abandoned(conn, idle_days=0)] == ["Dark", "Our Planet"]
+    # A window reaching back past year 1 used to crash with OverflowError: now every show is recent.
+    for days in (10**6, 10**12):
+        assert abandoned(conn, idle_days=days) == []
+
+    client = TestClient(create_app(str(path)))
+    assert client.get("/abandoned", params={"idle_days": -1}).status_code == 422
+    assert client.get("/abandoned", params={"idle_days": 10**6}).status_code == 200
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "abandoned", "--idle-days", "-5"])
+    assert exc.value.code != 0
 
 def test_cli_import_reports_bad_files_without_a_traceback(tmp_path):
     path = tmp_path / "db.sqlite"
