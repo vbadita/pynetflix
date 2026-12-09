@@ -3,12 +3,13 @@ import csv
 import io
 import json
 import zipfile
+from datetime import date
 
 import pytest
 from conftest import FIXTURES, FakeTMDB
 from fastapi.testclient import TestClient
 
-from pynetflix import cli, db
+from pynetflix import cli, db, stats
 from pynetflix.api import create_app
 from pynetflix.enrich import enrich_titles
 from pynetflix.exporters import export_letterboxd
@@ -225,3 +226,31 @@ def test_cli_import_reports_bad_files_without_a_traceback(tmp_path):
 
     with pytest.raises(SystemExit, match="pass --profile NAME"):
         cli.main(["--db", str(path), "import", str(bad_dates)])
+
+
+def test_history_date_filters_are_validated(tmp_path, monkeypatch, capsys):
+    # watched_on is compared as text: "2024-3-1" or "2024-03" would silently match the wrong days.
+    path, conn = _seeded(tmp_path)
+    monkeypatch.setenv("PYNETFLIX_HOME", str(tmp_path))
+    assert stats.iso_day("2024-03-01") == "2024-03-01"
+    assert stats.iso_day(date(2024, 3, 1)) == "2024-03-01"
+    assert stats.iso_day(None) is None
+    for bad in ["2024-3-1", "2024-03", "2024-02-30", "yesterday"]:
+        with pytest.raises(ValueError, match="since must be a date"):
+            stats.history(conn, since=bad)
+    full = stats.history(conn, limit=1000)
+    march = stats.history(conn, since=date(2024, 3, 1), until="2024-03-31", limit=1000)
+    assert march and march == [r for r in full if "2024-03-01" <= r["watched_on"] <= "2024-03-31"]
+    assert len(march) < len(full)
+
+    client = TestClient(create_app(str(path)))
+    assert client.get("/history", params={"since": "2024-3-1"}).status_code == 422
+    assert client.get("/export.csv", params={"until": "2024-03"}).status_code == 422
+    resp = client.get("/history", params={"since": "2024-03-01", "until": "2024-03-31"})
+    assert resp.status_code == 200 and len(resp.json()) == len(march)
+    assert resp.headers["X-Total-Count"] == str(len(march))
+
+    with pytest.raises(SystemExit):
+        cli.main(["--db", str(path), "export", str(tmp_path / "x.csv"), "--since", "2024-3-1"])
+    assert "expected a date like 2025-01-31" in capsys.readouterr().err
+    assert not (tmp_path / "x.csv").exists()

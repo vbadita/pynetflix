@@ -9,6 +9,7 @@ from pathlib import Path
 
 import requests
 
+from .stats import iso_day
 from .tmdb import retry_after_seconds
 
 TRAKT_API = "https://api.trakt.tv"
@@ -149,6 +150,7 @@ class Trakt:
     def push_history(self, conn: sqlite3.Connection, profile: str | None = None,
                      since: str | None = None, batch: int = 200) -> dict:
         """Add watched movies and episodes to Trakt history. Needs TMDB-enriched titles."""
+        since = iso_day(since, "since")
         self._auth()
         where, params = ["t.tmdb_id IS NOT NULL"], []
         if profile:

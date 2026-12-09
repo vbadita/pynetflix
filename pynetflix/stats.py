@@ -41,7 +41,27 @@ def _like(text: str) -> str:
     return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def iso_day(value: "str | date | None", name: str = "date") -> str | None:
+    """``value`` as a YYYY-MM-DD string, so it compares correctly with the stored watched_on.
+
+    Dates are stored as text and compared as text: an unpadded "2024-3-1" or a bare "2024-03"
+    would silently match the wrong days, so anything that isn't a real calendar day is rejected.
+    Raises ValueError with a readable message.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value.isoformat()
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except ValueError:
+        raise ValueError(f"{name} must be a date like 2025-01-31, not {value!r}") from None
+
+
 def _history_filter(profile, since, until, kind, search) -> tuple[str, list]:
+    since, until = iso_day(since, "since"), iso_day(until, "until")
     where, params = [], []
     if profile:
         where.append("p.name = ?"); params.append(profile)
@@ -57,8 +77,8 @@ def _history_filter(profile, since, until, kind, search) -> tuple[str, list]:
     return ("WHERE " + " AND ".join(where) if where else ""), params
 
 
-def history_count(conn: sqlite3.Connection, profile: str | None = None, since: str | None = None,
-                  until: str | None = None, kind: str | None = None, search: str | None = None) -> int:
+def history_count(conn: sqlite3.Connection, profile: str | None = None, since: str | date | None = None,
+                  until: str | date | None = None, kind: str | None = None, search: str | None = None) -> int:
     """Total number of viewings matching the same filters as history(), ignoring limit/offset."""
     where, params = _history_filter(profile, since, until, kind, search)
     return conn.execute(
@@ -66,8 +86,8 @@ def history_count(conn: sqlite3.Connection, profile: str | None = None, since: s
         f"JOIN titles t ON t.id = v.title_id {where}", params).fetchone()[0]
 
 
-def history(conn: sqlite3.Connection, profile: str | None = None, since: str | None = None,
-            until: str | None = None, kind: str | None = None, search: str | None = None,
+def history(conn: sqlite3.Connection, profile: str | None = None, since: str | date | None = None,
+            until: str | date | None = None, kind: str | None = None, search: str | None = None,
             limit: int = 100, offset: int = 0) -> list[dict]:
     where, params = _history_filter(profile, since, until, kind, search)
     sql = f"""
