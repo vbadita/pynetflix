@@ -16,6 +16,14 @@ def _tmdb(cfg):
     return TMDB(cfg.tmdb_api_key)
 
 
+def _day(value: str) -> str:
+    """argparse type for --since/--until: a YYYY-MM-DD day (or a clear usage error)."""
+    try:
+        return stats.iso_day(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a date like 2025-01-31, got {value!r}") from None
+
+
 def _print(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
@@ -56,7 +64,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("leaving", help="watched titles with an announced last day on Netflix")
 
     p = sub.add_parser("history", help="print viewing history")
-    p.add_argument("--profile"); p.add_argument("--since"); p.add_argument("--until")
+    p.add_argument("--profile"); p.add_argument("--since", type=_day); p.add_argument("--until", type=_day)
     p.add_argument("--kind", choices=["movie", "series"]); p.add_argument("--search")
     p.add_argument("--limit", type=int, default=50)
 
@@ -66,7 +74,7 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("export", help="write the full history to CSV or JSON (includes removed_from_netflix)")
     p.add_argument("out", type=Path)
     p.add_argument("--format", choices=["csv", "json"], help="default: from the file extension, else csv")
-    p.add_argument("--profile"); p.add_argument("--since"); p.add_argument("--until")
+    p.add_argument("--profile"); p.add_argument("--since", type=_day); p.add_argument("--until", type=_day)
     p.add_argument("--kind", choices=["movie", "series"])
 
     p = sub.add_parser("ratings", help="your thumbs up/down ratings (from the data export)")
@@ -92,7 +100,7 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("trakt", help="sync history to Trakt")
     p.add_argument("action", choices=["login", "push"])
-    p.add_argument("--profile"); p.add_argument("--since")
+    p.add_argument("--profile"); p.add_argument("--since", type=_day)
 
     p = sub.add_parser("serve", help="run the REST API")
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8000)

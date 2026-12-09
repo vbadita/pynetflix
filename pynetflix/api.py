@@ -49,8 +49,8 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return stats.profiles(conn)
 
     @app.get("/history")
-    def get_history(response: Response, profile: str | None = None, since: str | None = None,
-                    until: str | None = None, kind: str | None = Query(None, pattern="^(movie|series)$"),
+    def get_history(response: Response, profile: str | None = None, since: date | None = None,
+                    until: date | None = None, kind: str | None = Query(None, pattern="^(movie|series)$"),
                     q: str | None = None, limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         response.headers["X-Total-Count"] = str(stats.history_count(
             conn, profile=profile, since=since, until=until, kind=kind, search=q))
@@ -58,15 +58,15 @@ def create_app(db_path: str | None = None) -> FastAPI:
                              search=q, limit=limit, offset=offset)
 
     @app.get("/export.csv", response_class=PlainTextResponse)
-    def get_export_csv(profile: str | None = None, since: str | None = None, until: str | None = None,
+    def get_export_csv(profile: str | None = None, since: date | None = None, until: date | None = None,
                        kind: str | None = Query(None, pattern="^(movie|series)$")):
         rows = stats.history(conn, profile=profile, since=since, until=until, kind=kind, limit=10_000_000)
         return PlainTextResponse(history_csv_text(rows), media_type="text/csv", headers={
             "Content-Disposition": 'attachment; filename="pynetflix-history.csv"'})
 
     @app.get("/profiles/{profile}/history")
-    def get_profile_history(response: Response, profile: str, since: str | None = None,
-                            until: str | None = None, limit: int = Query(100, ge=1, le=1000),
+    def get_profile_history(response: Response, profile: str, since: date | None = None,
+                            until: date | None = None, limit: int = Query(100, ge=1, le=1000),
                             offset: int = Query(0, ge=0)):
         response.headers["X-Total-Count"] = str(stats.history_count(
             conn, profile=profile, since=since, until=until))

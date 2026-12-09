@@ -29,7 +29,8 @@ def build_server(db_path: str | None = None):
     @server.tool()
     def viewing_history(profile: str | None = None, since: str | None = None, until: str | None = None,
                         kind: str | None = None, search: str | None = None, limit: int = 50) -> list[dict]:
-        """Viewing history, newest first. kind is 'movie' or 'series'; search matches title or episode."""
+        """Viewing history, newest first. since/until are YYYY-MM-DD; kind is 'movie' or 'series';
+        search matches title or episode."""
         return stats.history(conn, profile=profile, since=since, until=until, kind=kind,
                              search=search, limit=max(1, min(limit, 500)))
 
