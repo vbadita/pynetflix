@@ -296,7 +296,16 @@ def wrapped(conn: sqlite3.Connection, profile: str | None = None, year: int | No
 
 
 def abandoned(conn: sqlite3.Connection, profile: str | None = None, idle_days: int = 60) -> list[dict]:
-    """Series you started but stopped, plus whether there's more to watch now."""
+    """Series you started but stopped, plus whether there's more to watch now.
+
+    Raises ValueError for a negative idle_days.
+    """
+    if idle_days < 0:
+        raise ValueError(f"idle_days must be 0 or more, not {idle_days}")
+    try:
+        cutoff = (date.today() - timedelta(days=idle_days)).isoformat()
+    except OverflowError:  # further back than the calendar goes: everything counts as recent
+        cutoff = date.min.isoformat()
     params: list = []
     profile_sql = ""
     if profile:
@@ -312,7 +321,6 @@ def abandoned(conn: sqlite3.Connection, profile: str | None = None, idle_days: i
             FROM viewings v JOIN titles t ON t.id = v.title_id JOIN profiles p ON p.id = v.profile_id
             WHERE t.kind = 'series' {profile_sql}
             GROUP BY t.id, p.id""", params).fetchall()
-    cutoff = (date.today() - timedelta(days=idle_days)).isoformat()
     out = []
     for r in rows:
         if r["last_watched_on"] >= cutoff:

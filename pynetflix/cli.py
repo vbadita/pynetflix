@@ -251,7 +251,10 @@ def main(argv: list[str] | None = None) -> None:
         _print(stats.my_list(conn, profile=args.profile, removed_only=args.removed))
 
     elif args.cmd == "abandoned":
-        _print(stats.abandoned(conn, profile=args.profile, idle_days=args.idle_days))
+        try:
+            _print(stats.abandoned(conn, profile=args.profile, idle_days=args.idle_days))
+        except ValueError as e:
+            sys.exit(str(e))
 
     elif args.cmd == "shared":
         _print(stats.shared(conn))
