@@ -305,6 +305,8 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
          pin_headless: bool = False) -> SyncResult:
     """Sync every profile. PIN-locked ones are retried at the end in a visible window
     (`pin_headless` exists for tests only), where you type the PIN yourself."""
+    if check_leaving < 0:  # LIMIT -1 would open the page of every title ever watched
+        raise ValueError(f"check_leaving must be 0 or more, not {check_leaving}")
     if not session_path.exists():
         raise SystemExit("No saved session. Run: pynetflix login")
     result = SyncResult()

@@ -271,3 +271,28 @@ def test_history_date_filters_are_validated(tmp_path, monkeypatch, capsys):
         cli.main(["--db", str(path), "export", str(tmp_path / "x.csv"), "--since", "2024-3-1"])
     assert "expected a date like 2025-01-31" in capsys.readouterr().err
     assert not (tmp_path / "x.csv").exists()
+
+
+def test_limits_below_one_are_rejected(tmp_path, capsys):
+    # SQLite reads LIMIT -1 as "no limit" and enrich read --limit 0 the same way, so a bad
+    # count silently did everything instead of failing.
+    path, conn = _seeded(tmp_path)
+    for argv in (["history", "--limit", "-1"], ["history", "--limit", "0"], ["search", "Dark", "--limit", "-1"],
+                 ["enrich", "--limit", "0"], ["sync", "--check-leaving", "-1"], ["history", "--limit", "x"]):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["--db", str(path), *argv])
+        assert exc.value.code == 2, argv  # argparse usage error, before any work is done
+    assert "must be 1 or more, got -1" in capsys.readouterr().err
+
+    fresh = db.connect(tmp_path / "fresh.db")
+    import_data_export(fresh, FIXTURES / "netflix-report.zip")
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="limit must be 1 or more"):
+            enrich_titles(fresh, FakeTMDB(), "RO", limit=bad)
+    assert fresh.execute("SELECT COUNT(*) FROM titles WHERE enriched_at IS NOT NULL").fetchone()[0] == 0
+    r = enrich_titles(fresh, FakeTMDB(), "RO", limit=1)
+    assert r.enriched + r.not_found == 1
+
+    from pynetflix.sync import sync
+    with pytest.raises(ValueError, match="check_leaving must be 0 or more"):
+        sync(conn, tmp_path / "no-session.json", check_leaving=-1)

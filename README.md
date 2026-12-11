@@ -110,12 +110,12 @@ your imported data-export viewings (falling back to `US` when there are none).
 | `status` | What's loaded, what's been removed, and what to run next |
 | `import FILE` | Viewing Activity CSV (`--profile` needed) or the personal-data export ZIP |
 | `login` / `sync` | Log in once in a real browser window, then pull history for all profiles |
-| `enrich` | TMDB genres, cast, runtime, season/episode counts, episode numbers, availability. Re-run after new imports: it also fills episode numbers for new episodes of already-enriched shows |
+| `enrich` | TMDB genres, cast, runtime, season/episode counts, episode numbers, availability. Re-run after new imports: it also fills episode numbers for new episodes of already-enriched shows. `--limit N` enriches at most N titles |
 | `check-availability` | Re-check which watched titles are still on Netflix |
 | `watch` | Daily routine: sync (if logged in) + check availability, then report what newly left / is leaving soon |
 | `removed` / `leaving` | Titles that left Netflix / have an announced last day |
 | `search` | Find titles by name, cast member or genre (`pynetflix search crime scorsese`); API: `/search?q=`; MCP: `search_titles` |
-| `history` / `export` | Query or dump your history (`export` writes CSV or JSON and takes the same `--profile`/`--since`/`--until`/`--kind` filters as `history`, with dates as `YYYY-MM-DD` (anything else is rejected rather than silently matching the wrong days); the API serves CSV at `/export.csv`) |
+| `history` / `export` | Query or dump your history (`export` writes CSV or JSON and takes the same `--profile`/`--since`/`--until`/`--kind` filters as `history`, with dates as `YYYY-MM-DD` (anything else is rejected rather than silently matching the wrong days); the API serves CSV at `/export.csv`). `--limit` (on `history`, `search` and `enrich`) must be 1 or more and `sync --check-leaving` 0 or more: a negative count is an error, not "everything" |
 | `ratings` | Your thumbs down / up / "love this" ratings, imported from the data export |
 | `my-list` | Your Netflix "My List" (imported from the data export's `MyList.csv`), flagging titles that left Netflix (`--removed` for only those); re-importing a newer export replaces each profile's list; API: `/my-list` |
 | `wrapped` | Spotify-Wrapped-style recap per year or month, with a shareable HTML page |
