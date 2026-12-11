@@ -24,6 +24,23 @@ def _day(value: str) -> str:
         raise argparse.ArgumentTypeError(f"expected a date like 2025-01-31, got {value!r}") from None
 
 
+def _count(minimum: int):
+    """argparse type for a count of at least ``minimum``.
+
+    SQLite reads LIMIT -1 as "no limit", and enrich used to read --limit 0 the same way, so a
+    typo like --limit -5 or --check-leaving -1 silently did everything (e.g. opened a Netflix
+    title page for every title ever watched) instead of failing."""
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected a whole number, got {value!r}") from None
+        if n < minimum:
+            raise argparse.ArgumentTypeError(f"must be {minimum} or more, got {n}")
+        return n
+    return parse
+
+
 def _print(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
@@ -45,13 +62,13 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("sync", help="pull the latest history from netflix.com (needs login)")
     p.add_argument("--profile", action="append", help="only these profiles (repeatable)")
-    p.add_argument("--check-leaving", type=int, default=0, metavar="N",
+    p.add_argument("--check-leaving", type=_count(0), default=0, metavar="N",
                    help="also read 'Last day to watch' on the N most recently watched titles")
     p.add_argument("--show-browser", action="store_true")
 
     p = sub.add_parser("enrich", help="add genres, cast, runtimes from TMDB (needs TMDB_API_KEY)")
     p.add_argument("--refresh", action="store_true", help="re-fetch already enriched titles")
-    p.add_argument("--limit", type=int)
+    p.add_argument("--limit", type=_count(1))
 
     sub.add_parser("check-availability", help="re-check which watched titles are still on Netflix")
 
@@ -66,10 +83,10 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("history", help="print viewing history")
     p.add_argument("--profile"); p.add_argument("--since", type=_day); p.add_argument("--until", type=_day)
     p.add_argument("--kind", choices=["movie", "series"]); p.add_argument("--search")
-    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--limit", type=_count(1), default=50)
 
     p = sub.add_parser("search", help="find titles by name, cast or genre")
-    p.add_argument("query", nargs="+"); p.add_argument("--limit", type=int, default=50)
+    p.add_argument("query", nargs="+"); p.add_argument("--limit", type=_count(1), default=50)
 
     p = sub.add_parser("export", help="write the full history to CSV or JSON (includes removed_from_netflix)")
     p.add_argument("out", type=Path)

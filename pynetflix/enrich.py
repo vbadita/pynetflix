@@ -101,12 +101,17 @@ def _enrich_one(conn: sqlite3.Connection, tmdb: TMDB, country: str,
 
 def enrich_titles(conn: sqlite3.Connection, tmdb: TMDB, country: str,
                   refresh: bool = False, limit: int | None = None) -> EnrichResult:
+    """Enrich titles from TMDB; ``limit`` caps how many (None: all of them).
+
+    Raises ValueError for a limit below 1: 0 used to mean "no limit" and enrich everything."""
+    if limit is not None and limit < 1:
+        raise ValueError(f"limit must be 1 or more, not {limit}")
     result = EnrichResult()
     done: set[int] = set()
     query = "SELECT id, name, kind, tmdb_id FROM titles"
     if not refresh:
         query += " WHERE enriched_at IS NULL"
-    if limit:
+    if limit is not None:
         query += f" LIMIT {int(limit)}"
     for row in conn.execute(query).fetchall():
         try:
