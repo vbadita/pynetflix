@@ -168,4 +168,6 @@ pip install -e ".[dev,sync]"
 pytest
 ```
 
-Data lives in `~/.pynetflix/` (override with `PYNETFLIX_HOME`).
+Data lives in `~/.pynetflix/` (override with `PYNETFLIX_HOME`). pynetflix creates that folder readable
+only by you, and the Netflix session and Trakt token files inside it are private (`0600`) from the
+moment they are written; a session file left world-readable by an older version is tightened on the next `sync`.

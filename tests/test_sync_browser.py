@@ -132,6 +132,7 @@ def test_sync_against_mock(tmp_path, monkeypatch):
 
     session = tmp_path / "session.json"
     session.write_text(json.dumps({"cookies": [], "origins": []}))
+    session.chmod(0o644)  # saved by an older version that left it world-readable
 
     def handler(route):
         url = route.request.url
@@ -171,6 +172,7 @@ def test_sync_against_mock(tmp_path, monkeypatch):
     conn = db.connect(tmp_path / "s.db")
     r = sync.sync(conn, session)
     assert r.added == 3
+    assert oct(session.stat().st_mode & 0o777) == "0o600"
     assert r.profiles == ["Valentin (2 items)", "Kids (1 items)"]
     hist = stats.history(conn, profile="Valentin")
     assert [h["title"] for h in hist] == ["Dark", "The Irishman"]
