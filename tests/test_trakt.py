@@ -155,6 +155,7 @@ def test_push_refreshes_expired_token(conn, tmp_path, monkeypatch):
         "access_token": "fresh", "refresh_token": "ref2", "created_at": 1_000_000, "expires_in": 86400})])
     t = make_trakt(tmp_path, session, token=False)
     write_token(t, created_at=1_000_000 - 86400, expires_in=86400)
+    t.token_path.chmod(0o644)  # a token file left world-readable must not stay that way
     t.push_history(conn)
 
     url, body = session.calls[0]
@@ -235,3 +236,27 @@ def test_cli_trakt_errors_exit_cleanly(tmp_path, monkeypatch):
     monkeypatch.setattr(Trakt, "push_history", not_logged_in)
     with pytest.raises(SystemExit, match="Not logged in to Trakt"):
         cli.main(["--db", str(tmp_path / "t.db"), "trakt", "push"])
+
+
+def test_token_is_never_readable_by_others(tmp_path, monkeypatch):
+    """The token file is created 0600, not written first and chmod-ed afterwards."""
+    modes = []
+    real_write_text = exporters.Path.write_text
+
+    def spy(self, *args, **kwargs):
+        modes.append(oct(self.stat().st_mode & 0o777) if self.exists() else None)
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(exporters.Path, "write_text", spy)
+    t = make_trakt(tmp_path, FakeSession(), token=False)
+    t._save_token({"access_token": "tok"})
+    assert modes == ["0o600"]
+    assert oct(t.token_path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_data_directory_is_created_private(tmp_path, monkeypatch):
+    from pynetflix.config import load_config
+    home = tmp_path / "new" / ".pynetflix"
+    monkeypatch.setenv("PYNETFLIX_HOME", str(home))
+    assert load_config().home == home
+    assert oct(home.stat().st_mode & 0o777) == "0o700"

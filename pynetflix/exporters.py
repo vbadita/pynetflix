@@ -9,6 +9,7 @@ from pathlib import Path
 
 import requests
 
+from .config import write_private
 from .stats import iso_day
 from .tmdb import retry_after_seconds
 
@@ -110,8 +111,7 @@ class Trakt:
         raise TimeoutError("Trakt device code expired before it was approved. Run: pynetflix trakt login")
 
     def _save_token(self, token: dict) -> None:
-        self.token_path.write_text(json.dumps(token))
-        self.token_path.chmod(0o600)
+        write_private(self.token_path, json.dumps(token))
 
     def _refresh(self, token: dict) -> dict:
         resp = self.session.post(f"{TRAKT_API}/oauth/token", json={

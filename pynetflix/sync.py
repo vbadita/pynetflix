@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import db
 from .availability import record_leaving_notice
+from .config import private_file
 from .parsing import ParsedTitle, parse_title, season_number_from_label
 
 NETFLIX = "https://www.netflix.com"
@@ -49,8 +50,8 @@ def login(session_path: Path, timeout_minutes: int = 10) -> None:
         page.goto(f"{NETFLIX}/login")
         print("Log in to Netflix in the browser window (pick any profile when asked)...")
         page.wait_for_url(re.compile(r"netflix\.com/(browse|profiles|account)"), timeout=timeout_minutes * 60_000)
+        private_file(session_path)  # Playwright then writes the cookies into a file only you can read
         context.storage_state(path=str(session_path))
-        session_path.chmod(0o600)
         browser.close()
     print(f"Session saved to {session_path}")
 
@@ -351,7 +352,9 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
         if check_leaving:
             result.leaving_notices = _check_leaving(conn, page, check_leaving)
 
-        # Keep cookies fresh so the session lasts.
+        # Keep cookies fresh so the session lasts. Tighten a session file saved by an older
+        # version (world-readable) first; Playwright keeps an existing file's mode.
+        session_path.chmod(0o600)
         context.storage_state(path=str(session_path))
         browser.close()
     return result
