@@ -237,6 +237,26 @@ def test_parse_leaving_date():
     assert sync.parse_leaving_date("March 14, 2027", today) == date(2027, 3, 14)
     assert sync.parse_leaving_date("February 29", date(2026, 1, 10)) is None  # 2026 has no leap day
     assert sync.parse_leaving_date("Smarch 3", today) is None
+    # Day-first notices (UK and other English pages), and abbreviated month names.
+    assert sync.parse_leaving_date("14 March", today) == date(2028, 3, 14)
+    assert sync.parse_leaving_date("31 December", today) == date(2027, 12, 31)
+    assert sync.parse_leaving_date("14 March 2027", today) == date(2027, 3, 14)
+    assert sync.parse_leaving_date("Mar 14", today) == date(2028, 3, 14)
+    assert sync.parse_leaving_date("3 Smarch", today) is None
+    assert sync.parse_leaving_date("March 32", today) is None
+
+
+def test_leaving_notice_regex_reads_us_and_day_first_formats():
+    def found(html):
+        m = sync._LEAVING_RE.search(html)
+        return m.group(1) if m else None
+
+    assert found("<span>Last day to watch: March 14</span>") == "March 14"
+    assert found("<span>Last day to watch on Netflix: March 14, 2027</span>") == "March 14, 2027"
+    # A UK page used to look like it had no notice at all, which also wiped a stored date.
+    assert found("<span>Last day to watch on Netflix: 14 March</span>") == "14 March"
+    assert found("<p>Last day to watch: 14 March 2027.</p>") == "14 March 2027"
+    assert found("<p>Coming soon</p>") is None
 
 
 def test_sync_profile_filter_is_case_insensitive_and_rejects_unknown_names(tmp_path, monkeypatch):

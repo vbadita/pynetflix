@@ -30,7 +30,10 @@ _PIN_TEXT_RE = re.compile(r"profile lock|enter your pin", re.I)
 PIN_WAIT_MINUTES = 5
 FIRST_ROWS_TIMEOUT_MS = 30_000
 MORE_ENABLE_WAIT_MS = 4_000
-_LEAVING_RE = re.compile(r"Last day to watch(?: on Netflix)?:?\s*([A-Z][a-z]+ \d{1,2}(?:, \d{4})?)")
+# US pages say "March 14" / "March 14, 2027"; UK and other English pages put the day first:
+# "14 March" / "14 March 2027".
+_LEAVING_RE = re.compile(
+    r"Last day to watch(?: on Netflix)?:?\s*((?:[A-Z][a-z]+ \d{1,2}|\d{1,2} [A-Z][a-z]+)(?:,? \d{4})?)")
 
 
 def _playwright():
@@ -243,21 +246,37 @@ def _collect_viewing_activity(page, url: str, max_pages: int, pin_wait_ms: int |
     return items
 
 
+def _month(name: str) -> int:
+    """"March" or "Mar" -> 3 (ValueError for anything else)."""
+    for fmt in ("%B", "%b"):
+        try:
+            return datetime.strptime(name, fmt).month
+        except ValueError:
+            continue
+    raise ValueError(f"not a month: {name!r}")
+
+
 def parse_leaving_date(text: str, today: date | None = None) -> date | None:
-    """Read the date from a "Last day to watch" notice ("March 14" or "March 14, 2027").
+    """Read the date from a "Last day to watch" notice: "March 14", "March 14, 2027",
+    or the day-first "14 March" / "14 March 2027" that UK and other English pages use.
 
     Without a year, the notice is about the next such date: a month earlier than this one
-    means next year. The year is put in before parsing, because ``strptime`` would otherwise
-    assume 1900 and reject February 29. Returns None for text that isn't a real date, so one
-    odd notice doesn't abort the whole sync."""
-    text = text.strip()
+    means next year. The year is put in before building the date, because ``strptime`` would
+    otherwise assume 1900 and reject February 29. Returns None for text that isn't a real date,
+    so one odd notice doesn't abort the whole sync."""
+    words = text.replace(",", " ").split()
     try:
-        if "," in text:
-            return datetime.strptime(text, "%B %d, %Y").date()
-        month_name, day = text.split()
-        month = datetime.strptime(month_name, "%B").month
-        today = today or datetime.now().date()
-        return date(today.year + (month < today.month), month, int(day))
+        if len(words) not in (2, 3):
+            return None
+        first, second = words[:2]
+        month_name, day = (second, first) if first.isdigit() else (first, second)
+        month = _month(month_name)
+        if len(words) == 3:
+            year = int(words[2])
+        else:
+            today = today or datetime.now().date()
+            year = today.year + (month < today.month)
+        return date(year, month, int(day))
     except ValueError:
         return None
 
