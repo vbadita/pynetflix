@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("status", help="what's in the database and what to do next")
 
-    p = sub.add_parser("import", help="import a Viewing Activity CSV or the personal data export ZIP")
+    p = sub.add_parser("import", help="import a Viewing Activity CSV, the personal data export ZIP, "
+                                      "or its ViewingActivity.csv / Ratings.csv / MyList.csv")
     p.add_argument("file", type=Path)
     p.add_argument("--profile", help="profile name (required for Viewing Activity CSVs)")
     p.add_argument("--date-format", help="strptime format of the CSV Date column, e.g. %%d/%%m/%%Y")
@@ -144,6 +145,14 @@ def main(argv: list[str] | None = None) -> None:
         if not args.file.exists():
             sys.exit(f"File not found: {args.file}")
         is_export = args.file.suffix.lower() == ".zip" or args.file.name == "ViewingActivity.csv"
+        # Single files from an unzipped data export. Without this they were read as a Viewing
+        # Activity CSV, found no "Title" column and imported nothing.
+        if args.file.name in ("Ratings.csv", "MyList.csv"):
+            if args.file.name == "Ratings.csv":
+                print(f"{importers.import_ratings(conn, args.file)} ratings imported")
+            else:
+                print(f"{importers.import_my_list(conn, args.file)} My List entries imported")
+            return
         if not is_export and not args.profile:
             sys.exit("Viewing Activity CSVs don't include the profile name: pass --profile NAME")
         try:

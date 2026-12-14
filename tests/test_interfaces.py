@@ -296,3 +296,23 @@ def test_limits_below_one_are_rejected(tmp_path, capsys):
     from pynetflix.sync import sync
     with pytest.raises(ValueError, match="check_leaving must be 0 or more"):
         sync(conn, tmp_path / "no-session.json", check_leaving=-1)
+
+
+def test_cli_imports_ratings_and_my_list_from_an_unzipped_export(tmp_path, capsys):
+    # These used to be read as a Viewing Activity CSV: --profile was demanded, and with it
+    # nothing was imported because those files have no "Title" column.
+    path = tmp_path / "db.sqlite"
+    ratings = tmp_path / "Ratings.csv"
+    ratings.write_text("Profile Name,Title Name,Thumbs Value,Event Utc Ts\n"
+                       "Valentin,Dark,3,2024-01-05 10:00:00\n", encoding="utf-8")
+    my_list = tmp_path / "MyList.csv"
+    my_list.write_text("Profile Name,Title Name,Country,Utc Title Add Date\n"
+                       "Valentin,Our Planet,RO,2024-02-06 11:00:00\n", encoding="utf-8")
+    cli.main(["--db", str(path), "import", str(ratings)])
+    cli.main(["--db", str(path), "import", str(my_list)])
+    out = capsys.readouterr().out
+    assert "1 ratings imported" in out and "1 My List entries imported" in out
+    conn = db.connect(path)
+    assert [(r["title"], r["rating"]) for r in stats.ratings(conn)] == [("Dark", 2)]
+    assert [r["title"] for r in stats.my_list(conn)] == ["Our Planet"]
+    assert conn.execute("SELECT COUNT(*) FROM viewings").fetchone()[0] == 0
