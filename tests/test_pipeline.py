@@ -693,3 +693,19 @@ def test_check_leaving_drops_a_withdrawn_notice(conn, monkeypatch):
     sync._check_leaving(conn, Page(), limit=10)
     leaving = conn.execute("SELECT netflix_leaving_on FROM titles WHERE id = ?", (ids["the irishman"],))
     assert leaving.fetchone()[0] == "2024-06-20"
+
+
+def test_export_takes_device_and_country_from_the_first_session(conn, tmp_path):
+    # Netflix lists newest sessions first: started on the TV at home, finished on a phone abroad.
+    export = tmp_path / "ViewingActivity.csv"
+    export.write_text(
+        "Profile Name,Start Time,Duration,Attributes,Title,Supplemental Video Type,Device Type,"
+        "Bookmark,Latest Bookmark,Country\n"
+        "Ann,2024-03-15 21:00:00,00:20:00,,The Irishman,,iPhone,,,GB (United Kingdom)\n"
+        "Ann,2024-03-15 19:00:00,01:30:00,,The Irishman,,Samsung TV,,,RO (Romania)\n"
+    )
+    r = import_data_export(conn, export, tz=timezone.utc)
+    assert (r.added, r.merged) == (1, 0)
+    row = conn.execute("SELECT watched_at, duration_seconds, device, country FROM viewings").fetchone()
+    assert dict(row) == {"watched_at": "2024-03-15T19:00:00Z", "duration_seconds": 110 * 60,
+                         "device": "Samsung TV", "country": "RO"}
