@@ -188,14 +188,17 @@ def import_data_export(conn: sqlite3.Connection, path: Path | str,
                 result.skipped += 1
                 continue
             key = (r["Profile Name"], r["Title"], db.local_date(started, tz))
+            session = {"start": started, "device": r.get("Device Type") or None,
+                       "country": (r.get("Country") or "").split(" ")[0] or None}
             g = grouped.get(key)
             if g is None:
-                grouped[key] = {"start": started, "seconds": seconds,
-                                "device": r.get("Device Type") or None,
-                                "country": (r.get("Country") or "").split(" ")[0] or None}
+                grouped[key] = {**session, "seconds": seconds}
             else:
                 g["seconds"] += seconds
-                g["start"] = min(g["start"], started)
+                if started < g["start"]:
+                    # The export lists newest sessions first; the viewing is timed by its first
+                    # session, so take that session's device and country too, not the last one's.
+                    g.update(session)
 
     with conn:
         profile_ids: dict[str, int] = {}
