@@ -155,6 +155,8 @@ Netflix changes its website without notice, so all of that logic lives in
 `pynetflix/sync.py`. If sync breaks, that is the file to fix, and the file imports keep working
 in the meantime. If a profile is PIN-locked, `sync` finishes the other profiles first, then opens
 a visible browser window so you can type the PIN yourself (pynetflix never sees or stores it).
+`watch` run from cron (no terminal) skips PIN-locked profiles instead of waiting for a PIN, and
+so does `sync` when no window can be opened (e.g. over SSH); the other profiles are still synced.
 `sync --profile NAME` (repeatable) limits it to those profiles; names match case-insensitively,
 and a name that isn't on the account stops with the list of real profile names.
 
