@@ -211,7 +211,9 @@ def main(argv: list[str] | None = None) -> None:
         if not args.no_sync and cfg.session_path.exists():
             from .sync import sync
             try:
-                r = sync(conn, cfg.session_path)
+                # From cron nobody can type a PIN: skip PIN-locked profiles instead of opening
+                # a window and waiting for one. Run interactively, it asks as `sync` does.
+                r = sync(conn, cfg.session_path, pin_prompt=sys.stdin.isatty())
                 print(f"Sync: {r.added} new viewings from {', '.join(r.profiles)}")
             except Exception as e:  # sync breaks when Netflix changes its site; keep watching
                 print(f"Sync failed ({e}); continuing with availability check", file=sys.stderr)

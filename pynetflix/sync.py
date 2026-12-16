@@ -322,9 +322,14 @@ def _sync_profile(conn, page, name, guid, max_pages, result, pin_wait_ms=None) -
 
 def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | None = None,
          max_pages: int = 200, check_leaving: int = 0, headless: bool = True,
-         pin_headless: bool = False) -> SyncResult:
+         pin_headless: bool = False, pin_prompt: bool = True) -> SyncResult:
     """Sync every profile. PIN-locked ones are retried at the end in a visible window
-    (`pin_headless` exists for tests only), where you type the PIN yourself."""
+    (`pin_headless` exists for tests only), where you type the PIN yourself.
+
+    With ``pin_prompt=False`` (unattended runs such as cron) PIN-locked profiles are skipped
+    instead: nobody is there to type the PIN, and waiting minutes for it would hold up the rest.
+    They are also skipped when no window can be opened (no display), rather than failing the
+    whole sync and losing the session refresh and leaving-notice check."""
     if check_leaving < 0:  # LIMIT -1 would open the page of every title ever watched
         raise ValueError(f"check_leaving must be 0 or more, not {check_leaving}")
     if not session_path.exists():
@@ -357,9 +362,14 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
             except PinRequired:
                 locked.append((name, guid))
 
-        if locked:
+        pin_browser = None
+        if locked and pin_prompt:
             print(f"PIN-locked profiles: {', '.join(n for n, _ in locked)}. Opening a browser window...")
-            pin_browser = p.chromium.launch(headless=pin_headless)
+            try:
+                pin_browser = p.chromium.launch(headless=pin_headless)
+            except Exception as e:  # no display (cron, ssh): there is no window to type the PIN in
+                print(f"Could not open a browser window ({type(e).__name__}); skipping PIN-locked profiles.")
+        if pin_browser is not None:
             pin_page = pin_browser.new_context(storage_state=str(session_path)).new_page()
             for name, guid in locked:
                 try:
@@ -367,6 +377,8 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
                 except Exception as e:
                     result.profiles.append(f"{name} (skipped: PIN not entered, {type(e).__name__})")
             pin_browser.close()
+        else:
+            result.profiles += [f"{name} (skipped: PIN-locked)" for name, _ in locked]
 
         if check_leaving:
             result.leaving_notices = _check_leaving(conn, page, check_leaving)

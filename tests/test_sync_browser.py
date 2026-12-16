@@ -49,7 +49,8 @@ PIN_HTML = """<html><body><h1>Profile Lock</h1><input data-uia="pin-input"></bod
 _REAL_PLAYWRIGHT = sync._playwright
 
 
-def _wrapped(handler):
+def _wrapped(handler, on_launch=None):
+    """``on_launch(kwargs)`` is called before each browser launch (it may raise to simulate a failure)."""
     real = _REAL_PLAYWRIGHT
 
     class Wrapped:
@@ -59,6 +60,8 @@ def _wrapped(handler):
             launch = p.chromium.launch
 
             def patched_launch(**kw):
+                if on_launch:
+                    on_launch(kw)
                 if os.environ.get("PW_CHROMIUM"):
                     kw["executable_path"] = os.environ["PW_CHROMIUM"]
                 browser = launch(**kw)
@@ -126,6 +129,49 @@ def test_sync_pin_not_entered_is_skipped(tmp_path, monkeypatch):
     r = sync.sync(conn, session, pin_headless=True)
     assert r.profiles[0] == "Valentin (1 items)"
     assert r.profiles[1].startswith("Kids (skipped")
+
+
+def _pin_locked_handler(route):
+    url = route.request.url
+    if url.endswith("/account/profiles"):
+        return route.fulfill(body=PROFILES_HTML, content_type="text/html")
+    if "/settings/viewed/EEEE" in url:
+        return route.fulfill(body=PIN_HTML, content_type="text/html")
+    if "/settings/viewed/" in url:
+        return route.fulfill(body=ACTIVITY_HTML, content_type="text/html")
+    return route.fulfill(status=404, body="")
+
+
+def test_sync_without_pin_prompt_skips_locked_profiles(tmp_path, monkeypatch):
+    # Unattended (cron) runs: no window is opened and nobody is waited for.
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps({"cookies": [], "origins": []}))
+    launches = []
+    monkeypatch.setattr(sync, "_playwright", lambda: _wrapped(_pin_locked_handler, on_launch=launches.append))
+    monkeypatch.setattr(sync, "FIRST_ROWS_TIMEOUT_MS", 2_000)
+    conn = db.connect(tmp_path / "p.db")
+    r = sync.sync(conn, session, pin_headless=True, pin_prompt=False)
+    assert r.profiles == ["Valentin (1 items)", "Kids (skipped: PIN-locked)"]
+    assert len(launches) == 1  # only the headless browser
+    assert session.stat().st_mode & 0o777 == 0o600  # the session was still refreshed
+
+
+def test_sync_skips_locked_profiles_when_no_window_can_open(tmp_path, monkeypatch):
+    # No display (cron, ssh): launching the visible browser fails. The other profiles are kept
+    # and the sync finishes instead of raising.
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps({"cookies": [], "origins": []}))
+
+    def no_display(kw):
+        if kw.get("headless") is False:
+            raise RuntimeError("Missing X server or $DISPLAY")
+
+    monkeypatch.setattr(sync, "_playwright", lambda: _wrapped(_pin_locked_handler, on_launch=no_display))
+    monkeypatch.setattr(sync, "FIRST_ROWS_TIMEOUT_MS", 2_000)
+    conn = db.connect(tmp_path / "p.db")
+    r = sync.sync(conn, session, pin_headless=False)
+    assert r.profiles == ["Valentin (1 items)", "Kids (skipped: PIN-locked)"]
+    assert stats.history(conn, profile="Valentin")
 
 
 def test_sync_against_mock(tmp_path, monkeypatch):
