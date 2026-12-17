@@ -292,6 +292,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"Wrote {export_letterboxd(conn, args.out, args.profile)} diary entries to {args.out}")
 
     elif args.cmd == "trakt":
+        import requests
+
         from .exporters import Trakt
         if not (cfg.trakt_client_id and cfg.trakt_client_secret):
             sys.exit("Set TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET (create an app at https://trakt.tv/oauth/applications)")
@@ -304,6 +306,8 @@ def main(argv: list[str] | None = None) -> None:
                 _print(trakt.push_history(conn, profile=args.profile, since=args.since))
         except (RuntimeError, TimeoutError) as e:  # not logged in, denied, expired: no traceback
             sys.exit(str(e))
+        except requests.RequestException as e:  # offline, Trakt down (5xx): no traceback either
+            sys.exit(f"Trakt request failed: {e}")
 
     elif args.cmd == "serve":
         import uvicorn
