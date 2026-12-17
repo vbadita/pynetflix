@@ -79,6 +79,8 @@ class Trakt:
         self.client_id = client_id
         self.client_secret = client_secret
         self.token_path = token_path
+        self._token: dict = {}
+        self._refreshed = False  # refresh at most once per push, so a bad token can't loop
         self.session = requests.Session()
         self.session.headers.update({
             "Content-Type": "application/json",
@@ -134,18 +136,32 @@ class Trakt:
             time.sleep(retry_after_seconds(resp.headers.get("Retry-After"), 2 ** attempt))
         else:
             resp = self.session.post(url, json=payload)
+        if resp.status_code == 401:
+            # The token was revoked on trakt.tv (or is older than its recorded lifetime says).
+            # Refresh it once and re-send; if that's not possible, ask for a new login.
+            if self._token.get("refresh_token") and not self._refreshed:
+                self._use_token(self._refresh(self._token))
+                self._refreshed = True
+                return self._post_with_retry(url, payload)
+            raise RuntimeError("Trakt rejected the saved login. Run: pynetflix trakt login")
         resp.raise_for_status()
         return resp
+
+    def _use_token(self, token: dict) -> None:
+        self._token = token
+        self.session.headers["Authorization"] = f"Bearer {token['access_token']}"
 
     def _auth(self) -> None:
         if not self.token_path.exists():
             raise RuntimeError("Not logged in to Trakt. Run: pynetflix trakt login")
         token = json.loads(self.token_path.read_text())
+        self._refreshed = False
         created, lifetime = token.get("created_at"), token.get("expires_in")
         if (created is not None and lifetime is not None and token.get("refresh_token")
                 and time.time() >= created + lifetime - TOKEN_REFRESH_MARGIN):
             token = self._refresh(token)
-        self.session.headers["Authorization"] = f"Bearer {token['access_token']}"
+            self._refreshed = True
+        self._use_token(token)
 
     def push_history(self, conn: sqlite3.Connection, profile: str | None = None,
                      since: str | None = None, batch: int = 200) -> dict:

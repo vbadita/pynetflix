@@ -191,6 +191,51 @@ def test_push_asks_for_login_when_refresh_rejected(conn, tmp_path, monkeypatch):
     assert len(session.calls) == 1
 
 
+def test_push_refreshes_revoked_token_and_resends(conn, tmp_path, monkeypatch):
+    # Token not expired by its recorded lifetime, but Trakt rejects it (revoked on trakt.tv).
+    enriched(conn)
+    monkeypatch.setattr(exporters.time, "time", lambda: 1_000_000)
+    ok = FakeResponse(body={"added": {"movies": 1, "episodes": 2}})
+    session = FakeSession(responses=[
+        FakeResponse(status_code=401),
+        FakeResponse(body={"access_token": "fresh", "refresh_token": "ref2",
+                           "created_at": 1_000_000, "expires_in": 86400}),
+    ], default=ok)
+    t = make_trakt(tmp_path, session, token=False)
+    write_token(t, created_at=1_000_000 - 60, expires_in=86400)
+    result = t.push_history(conn)
+
+    urls = [url for url, _ in session.calls]
+    assert urls == [f"{exporters.TRAKT_API}/sync/history", f"{exporters.TRAKT_API}/oauth/token",
+                    f"{exporters.TRAKT_API}/sync/history"]
+    assert session.calls[0][1] == session.calls[2][1]  # the rejected batch is sent again
+    assert session.headers["Authorization"] == "Bearer fresh"
+    assert json.loads(t.token_path.read_text())["access_token"] == "fresh"
+    assert result["movies"] == 1 and result["episodes"] == 2
+
+
+def test_push_asks_for_login_when_token_rejected_without_refresh_token(conn, tmp_path):
+    enriched(conn)
+    session = FakeSession(default=FakeResponse(status_code=401))
+    with pytest.raises(RuntimeError, match="trakt login"):
+        make_trakt(tmp_path, session).push_history(conn)
+    assert len(session.calls) == 1
+
+
+def test_push_refreshes_only_once_when_still_rejected(conn, tmp_path, monkeypatch):
+    enriched(conn)
+    monkeypatch.setattr(exporters.time, "time", lambda: 1_000_000)
+    session = FakeSession(responses=[
+        FakeResponse(status_code=401),
+        FakeResponse(body={"access_token": "fresh", "refresh_token": "ref2"}),
+    ], default=FakeResponse(status_code=401))
+    t = make_trakt(tmp_path, session, token=False)
+    write_token(t, created_at=1_000_000 - 60, expires_in=86400)
+    with pytest.raises(RuntimeError, match="trakt login"):
+        t.push_history(conn)
+    assert [url.rsplit("/", 1)[1] for url, _ in session.calls] == ["history", "token", "history"]
+
+
 def device_code(**kw):
     return FakeResponse(body={"verification_url": "u", "user_code": "X", "device_code": "d",
                               "expires_in": 600, "interval": 5, **kw})
@@ -260,3 +305,19 @@ def test_data_directory_is_created_private(tmp_path, monkeypatch):
     monkeypatch.setenv("PYNETFLIX_HOME", str(home))
     assert load_config().home == home
     assert oct(home.stat().st_mode & 0o777) == "0o700"
+
+
+def test_cli_trakt_network_error_exits_cleanly(tmp_path, monkeypatch):
+    import requests
+
+    from pynetflix import cli
+    monkeypatch.setenv("PYNETFLIX_HOME", str(tmp_path))
+    monkeypatch.setenv("TRAKT_CLIENT_ID", "cid")
+    monkeypatch.setenv("TRAKT_CLIENT_SECRET", "secret")
+
+    def offline(self, *args, **kwargs):
+        raise requests.ConnectionError("Failed to resolve api.trakt.tv")
+
+    monkeypatch.setattr(Trakt, "push_history", offline)
+    with pytest.raises(SystemExit, match="Trakt request failed: Failed to resolve"):
+        cli.main(["--db", str(tmp_path / "t.db"), "trakt", "push"])
