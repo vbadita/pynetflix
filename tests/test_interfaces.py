@@ -245,6 +245,22 @@ def test_cli_import_reports_bad_files_without_a_traceback(tmp_path):
         cli.main(["--db", str(path), "import", str(bad_dates)])
 
 
+def test_cli_reports_unwritable_output_files_without_a_traceback(tmp_path):
+    # A typo in the folder, or pointing at a directory, used to end in a FileNotFoundError /
+    # IsADirectoryError traceback from export, letterboxd and wrapped --html.
+    path, _ = _seeded(tmp_path)
+    missing = tmp_path / "no-such-folder" / "out.csv"
+    for args in (["export", str(missing)], ["export", str(missing), "--format", "json"],
+                 ["letterboxd", str(missing)], ["wrapped", "--year", "2024", "--html", str(missing)]):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["--db", str(path), *args])
+        assert str(exc.value) == f"Could not write {missing}: No such file or directory", args
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "export", str(tmp_path)])
+    assert str(exc.value).startswith(f"Could not write {tmp_path}: ")
+    assert not missing.parent.exists()
+
+
 def test_history_date_filters_are_validated(tmp_path, monkeypatch, capsys):
     # watched_on is compared as text: "2024-3-1" or "2024-03" would silently match the wrong days.
     path, conn = _seeded(tmp_path)

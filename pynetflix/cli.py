@@ -41,6 +41,12 @@ def _count(minimum: int):
     return parse
 
 
+def _write_failed(path: Path, e: OSError) -> str:
+    """One-line error for an output file that can't be written (missing folder, a directory,
+    no permission), instead of a traceback."""
+    return f"Could not write {path}: {e.strerror or e}"
+
+
 def _print(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
@@ -252,12 +258,15 @@ def main(argv: list[str] | None = None) -> None:
         rows = stats.history(conn, profile=args.profile, since=args.since, until=args.until,
                              kind=args.kind, limit=10_000_000)
         fmt = args.format or ("json" if args.out.suffix.lower() == ".json" else "csv")
-        with open(args.out, "w", newline="", encoding="utf-8") as f:
-            if fmt == "json":
-                json.dump(rows, f, indent=2, ensure_ascii=False, default=str)
-            else:
-                from .exporters import history_to_csv
-                history_to_csv(rows, f)
+        try:
+            with open(args.out, "w", newline="", encoding="utf-8") as f:
+                if fmt == "json":
+                    json.dump(rows, f, indent=2, ensure_ascii=False, default=str)
+                else:
+                    from .exporters import history_to_csv
+                    history_to_csv(rows, f)
+        except OSError as e:
+            sys.exit(_write_failed(args.out, e))
         print(f"Wrote {len(rows)} rows to {args.out}")
 
     elif args.cmd == "wrapped":
@@ -267,7 +276,10 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(str(e))
         if args.html:
             from .report import render_wrapped
-            args.html.write_text(render_wrapped(w), encoding="utf-8")
+            try:
+                args.html.write_text(render_wrapped(w), encoding="utf-8")
+            except OSError as e:
+                sys.exit(_write_failed(args.html, e))
             print(f"Wrote {args.html}")
         else:
             _print(w)
@@ -289,7 +301,11 @@ def main(argv: list[str] | None = None) -> None:
 
     elif args.cmd == "letterboxd":
         from .exporters import export_letterboxd
-        print(f"Wrote {export_letterboxd(conn, args.out, args.profile)} diary entries to {args.out}")
+        try:
+            written = export_letterboxd(conn, args.out, args.profile)
+        except OSError as e:
+            sys.exit(_write_failed(args.out, e))
+        print(f"Wrote {written} diary entries to {args.out}")
 
     elif args.cmd == "trakt":
         import requests
