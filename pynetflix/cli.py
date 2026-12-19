@@ -190,6 +190,9 @@ def main(argv: list[str] | None = None) -> None:
         print(f"{r.added} new, {r.merged} already known. Profiles: {', '.join(r.profiles)}")
         if args.check_leaving:
             print(f"{r.leaving_notices} 'last day to watch' notices found")
+            if r.leaving_failed:
+                print(f"{r.leaving_failed} title pages could not be loaded; they'll be checked next run",
+                      file=sys.stderr)
 
     elif args.cmd == "enrich":
         from .availability import resolve_country

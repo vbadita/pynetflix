@@ -77,7 +77,8 @@ Netflix doesn't publish removal dates, so pynetflix works them out:
    notice on your 50 most recently watched titles (US-style "March 14" or day-first "14 March"
    pages both work). If a title disappears after that date, the
    notice becomes the exact removal date. If Netflix renews a title and the notice goes away
-   before that date, the date is dropped again.
+   before that date, the date is dropped again. A title page that times out is skipped (and
+   reported) instead of ending the sync, so the rest of the titles and the session refresh still happen.
 
 Run `check-availability` daily and the removal window shrinks to a single day:
 
