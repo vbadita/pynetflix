@@ -69,6 +69,7 @@ class SyncResult:
     merged: int = 0
     profiles: list[str] = field(default_factory=list)
     leaving_notices: int = 0
+    leaving_failed: int = 0  # title pages that didn't load during the leaving-notice check
 
 
 def item_to_parsed(item: dict) -> tuple[ParsedTitle, int | None]:
@@ -281,12 +282,15 @@ def parse_leaving_date(text: str, today: date | None = None) -> date | None:
         return None
 
 
-def _check_leaving(conn: sqlite3.Connection, page, limit: int) -> int:
+def _check_leaving(conn: sqlite3.Connection, page, limit: int, result: SyncResult | None = None) -> int:
     """Read Netflix's "Last day to watch" notice from title pages of available titles.
 
     When a title page that loaded fine no longer shows a notice for a date that hasn't come yet,
     Netflix renewed the title: the old date is dropped so it stops showing up as leaving soon
-    (and can't later be taken for the day it was removed)."""
+    (and can't later be taken for the day it was removed).
+
+    A title page that times out or fails to load is skipped (and counted in
+    ``result.leaving_failed``): one slow page must not abort the sync before the session is saved."""
     rows = conn.execute(
         "SELECT id, netflix_id, netflix_leaving_on FROM titles "
         "WHERE netflix_id IS NOT NULL AND netflix_status != 'removed' "
@@ -295,9 +299,15 @@ def _check_leaving(conn: sqlite3.Connection, page, limit: int) -> int:
     found = 0
     today = db.today()
     for r in rows:
-        resp = page.goto(f"{NETFLIX}/title/{r['netflix_id']}")
-        page.wait_for_load_state("domcontentloaded")
-        m = _LEAVING_RE.search(page.content())
+        try:
+            resp = page.goto(f"{NETFLIX}/title/{r['netflix_id']}")
+            page.wait_for_load_state("domcontentloaded")
+            content = page.content()
+        except Exception:  # Playwright timeout, network error, page closed mid-navigation
+            if result is not None:
+                result.leaving_failed += 1
+            continue
+        m = _LEAVING_RE.search(content)
         if not m:
             if resp is not None and resp.ok and (r["netflix_leaving_on"] or "") >= today:
                 with conn:
@@ -381,7 +391,7 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
             result.profiles += [f"{name} (skipped: PIN-locked)" for name, _ in locked]
 
         if check_leaving:
-            result.leaving_notices = _check_leaving(conn, page, check_leaving)
+            result.leaving_notices = _check_leaving(conn, page, check_leaving, result)
 
         # Keep cookies fresh so the session lasts. Tighten a session file saved by an older
         # version (world-readable) first; Playwright keeps an existing file's mode.

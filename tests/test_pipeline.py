@@ -695,6 +695,38 @@ def test_check_leaving_drops_a_withdrawn_notice(conn, monkeypatch):
     assert leaving.fetchone()[0] == "2024-06-20"
 
 
+def test_check_leaving_skips_a_title_page_that_fails_to_load(conn):
+    """One timed-out title page must not abort the sync (and the session refresh after it)."""
+    from pynetflix import sync
+
+    import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    ids = {}
+    for i, name in enumerate(["dark", "the irishman"], start=1):
+        ids[name] = conn.execute("SELECT id FROM titles WHERE normalized_name = ?", (name,)).fetchone()[0]
+        conn.execute("UPDATE titles SET netflix_id = ? WHERE id = ?", (i, ids[name]))
+    conn.commit()
+
+    class Page:
+        """Dark's page (title 1) times out; The Irishman's page shows a notice."""
+        def goto(self, url):
+            if url.endswith("/1"):
+                raise TimeoutError("Timeout 30000ms exceeded")
+            return None
+
+        def wait_for_load_state(self, state):
+            pass
+
+        def content(self):
+            return "<p>Last day to watch on Netflix: March 14, 2099</p>"
+
+    result = sync.SyncResult()
+    assert sync._check_leaving(conn, Page(), limit=10, result=result) == 1
+    assert result.leaving_failed == 1
+    leaving = dict(conn.execute("SELECT id, netflix_leaving_on FROM titles WHERE id IN (?, ?)",
+                                (ids["dark"], ids["the irishman"])).fetchall())
+    assert leaving == {ids["dark"]: None, ids["the irishman"]: "2099-03-14"}
+
+
 def test_export_takes_device_and_country_from_the_first_session(conn, tmp_path):
     # Netflix lists newest sessions first: started on the TV at home, finished on a phone abroad.
     export = tmp_path / "ViewingActivity.csv"
