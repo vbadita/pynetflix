@@ -85,6 +85,11 @@ def import_viewing_activity_csv(conn: sqlite3.Connection, path: Path | str, prof
 
 
 def _open_export_csv(path: Path, filename: str = "ViewingActivity.csv") -> io.TextIOBase | None:
+    """Open ``filename`` from the export: a ZIP, the folder it unzips to, or the file itself."""
+    if path.is_dir():
+        # Unzipped, the export keeps its layout (CONTENT_INTERACTION/ViewingActivity.csv, ...).
+        found = sorted(path.rglob(filename))
+        return open(found[0], newline="", encoding="utf-8-sig") if found else None
     if zipfile.is_zipfile(path):
         zf = zipfile.ZipFile(path)
         name = next((n for n in zf.namelist() if n.endswith(filename)), None)
@@ -162,7 +167,7 @@ def import_my_list(conn: sqlite3.Connection, path: Path | str) -> int:
 
 def import_data_export(conn: sqlite3.Connection, path: Path | str,
                        min_seconds: int = 60, tz: tzinfo | None = None) -> ImportResult:
-    """Import the personal-data export (ZIP or its ViewingActivity.csv).
+    """Import the personal-data export (ZIP, the folder it unzips to, or its ViewingActivity.csv).
 
     Start times in the export are UTC; viewings are dated by the local day they started on
     (``tz``, default: the machine's timezone), like Netflix's own Viewing Activity page."""
