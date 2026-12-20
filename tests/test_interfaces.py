@@ -332,3 +332,31 @@ def test_cli_imports_ratings_and_my_list_from_an_unzipped_export(tmp_path, capsy
     assert [(r["title"], r["rating"]) for r in stats.ratings(conn)] == [("Dark", 2)]
     assert [r["title"] for r in stats.my_list(conn)] == ["Our Planet"]
     assert conn.execute("SELECT COUNT(*) FROM viewings").fetchone()[0] == 0
+
+
+def test_cli_imports_an_unzipped_data_export_folder(tmp_path, capsys):
+    # Unzipping the export is often automatic (macOS does it on download). The folder used to be
+    # treated as a Viewing Activity CSV: --profile was demanded, then open() failed on a directory.
+    with zipfile.ZipFile(FIXTURES / "netflix-report.zip") as zf:
+        zf.extractall(tmp_path)
+    folder = tmp_path / "netflix-report"
+    (folder / "CONTENT_INTERACTION" / "MyList.csv").write_text(
+        "Profile Name,Title Name,Country,Utc Title Add Date\n"
+        "Valentin,Our Planet,RO,2024-02-06 11:00:00\n", encoding="utf-8")
+    path = tmp_path / "db.sqlite"
+    cli.main(["--db", str(path), "import", str(folder)])
+    out = capsys.readouterr().out
+    assert "1 My List entries imported" in out and "ratings imported" in out
+
+    from_zip = db.connect(tmp_path / "zip.sqlite")
+    expected = import_data_export(from_zip, FIXTURES / "netflix-report.zip")
+    assert f"{expected.added} new viewings" in out
+    conn = db.connect(path)
+    assert conn.execute("SELECT COUNT(*) FROM viewings").fetchone()[0] == expected.added > 0
+    assert [r["title"] for r in stats.my_list(conn)] == ["Our Planet"]
+
+    empty = tmp_path / "Downloads"
+    empty.mkdir()
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "import", str(empty)])
+    assert str(exc.value) == "Import failed: No ViewingActivity.csv found in the export"
