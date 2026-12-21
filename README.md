@@ -111,7 +111,7 @@ your imported data-export viewings (falling back to `US` when there are none).
 | command | what it does |
 |---|---|
 | `status` | What's loaded, what's been removed, and what to run next |
-| `import FILE` | Viewing Activity CSV (`--profile` needed) or the personal-data export (the ZIP, or the folder it unzips to). From an unzipped export, `ViewingActivity.csv`, `Ratings.csv` and `MyList.csv` can also be imported one at a time |
+| `import FILE` | Viewing Activity CSV (`--profile` needed) or the personal-data export (the ZIP, or the folder it unzips to). From an unzipped export, `ViewingActivity.csv`, `Ratings.csv` and `MyList.csv` can also be imported one at a time; they are recognised by their columns, so a renamed download like `ViewingActivity (1).csv` works too |
 | `login` / `sync` | Log in once in a real browser window, then pull history for all profiles |
 | `enrich` | TMDB genres, cast, runtime, season/episode counts, episode numbers, availability. Re-run after new imports: it also fills episode numbers for new episodes of already-enriched shows. `--limit N` enriches at most N titles |
 | `check-availability` | Re-check which watched titles are still on Netflix |

@@ -150,12 +150,14 @@ def main(argv: list[str] | None = None) -> None:
         from . import importers
         if not args.file.exists():
             sys.exit(f"File not found: {args.file}")
+        # Single files from an unzipped data export, recognised by their header even when the
+        # browser renamed them ("ViewingActivity (1).csv"). Without this they were read as a
+        # Viewing Activity CSV: --profile was demanded and then nothing could be imported.
+        export_file = importers.export_file_name(args.file)
         is_export = (args.file.is_dir() or args.file.suffix.lower() == ".zip"
-                     or args.file.name == "ViewingActivity.csv")
-        # Single files from an unzipped data export. Without this they were read as a Viewing
-        # Activity CSV, found no "Title" column and imported nothing.
-        if args.file.name in ("Ratings.csv", "MyList.csv"):
-            if args.file.name == "Ratings.csv":
+                     or export_file == "ViewingActivity.csv")
+        if export_file in ("Ratings.csv", "MyList.csv"):
+            if export_file == "Ratings.csv":
                 print(f"{importers.import_ratings(conn, args.file)} ratings imported")
             else:
                 print(f"{importers.import_my_list(conn, args.file)} My List entries imported")
