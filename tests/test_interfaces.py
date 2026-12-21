@@ -334,6 +334,36 @@ def test_cli_imports_ratings_and_my_list_from_an_unzipped_export(tmp_path, capsy
     assert conn.execute("SELECT COUNT(*) FROM viewings").fetchone()[0] == 0
 
 
+def test_cli_imports_renamed_data_export_files(tmp_path, capsys):
+    # A second download is saved as "ViewingActivity (1).csv". It used to be read as a Viewing
+    # Activity CSV: --profile was demanded, then the import failed on an unrecognised date format.
+    path = tmp_path / "db.sqlite"
+    viewings = tmp_path / "ViewingActivity (1).csv"
+    viewings.write_bytes((FIXTURES / "ViewingActivity.csv").read_bytes())
+    ratings = tmp_path / "Ratings (1).csv"
+    ratings.write_text("Profile Name,Title Name,Thumbs Value,Event Utc Ts\n"
+                       "Valentin,Dark,3,2024-01-05 10:00:00\n", encoding="utf-8")
+    my_list = tmp_path / "my list.CSV"
+    my_list.write_text("Profile Name,Title Name,Country,Utc Title Add Date\n"
+                       "Valentin,Our Planet,RO,2024-02-06 11:00:00\n", encoding="utf-8")
+    for f in (viewings, ratings, my_list):
+        cli.main(["--db", str(path), "import", str(f)])
+    out = capsys.readouterr().out
+    expected = import_data_export(db.connect(tmp_path / "ref.sqlite"), FIXTURES / "ViewingActivity.csv")
+    assert f"{expected.added} new viewings" in out and expected.added > 0
+    assert "1 ratings imported" in out and "1 My List entries imported" in out
+    conn = db.connect(path)
+    assert {p["name"] for p in stats.profiles(conn)} == expected.profiles
+    assert [r["title"] for r in stats.my_list(conn)] == ["Our Planet"]
+
+    # A plain Viewing Activity CSV, whatever it is called, still needs --profile.
+    plain = tmp_path / "ViewingActivity (2).csv"
+    plain.write_bytes((FIXTURES / "NetflixViewingHistory.csv").read_bytes())
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--db", str(path), "import", str(plain)])
+    assert "pass --profile NAME" in str(exc.value)
+
+
 def test_cli_imports_an_unzipped_data_export_folder(tmp_path, capsys):
     # Unzipping the export is often automatic (macOS does it on download). The folder used to be
     # treated as a Viewing Activity CSV: --profile was demanded, then open() failed on a directory.

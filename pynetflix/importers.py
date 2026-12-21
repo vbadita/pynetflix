@@ -84,6 +84,29 @@ def import_viewing_activity_csv(conn: sqlite3.Connection, path: Path | str, prof
     return result
 
 
+# A column only that file of the data export has. Browsers rename a second download to
+# "ViewingActivity (1).csv", so a lone file is recognised by its header, not only its name.
+_EXPORT_FILE_COLUMNS = {"ViewingActivity.csv": "Start Time", "Ratings.csv": "Thumbs Value",
+                        "MyList.csv": "Utc Title Add Date"}
+
+
+def export_file_name(path: Path | str) -> str | None:
+    """Which data-export file a single CSV is ("ViewingActivity.csv", "Ratings.csv" or
+    "MyList.csv"), by its name or, if it was renamed, by its header. None for anything else,
+    e.g. a Viewing Activity CSV from netflix.com/viewingactivity."""
+    path = Path(path)
+    if path.name in _EXPORT_FILE_COLUMNS:
+        return path.name
+    if path.suffix.lower() != ".csv" or not path.is_file():
+        return None
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            header = {h.strip() for h in next(csv.reader(f), [])}
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return None
+    return next((name for name, column in _EXPORT_FILE_COLUMNS.items() if column in header), None)
+
+
 def _open_export_csv(path: Path, filename: str = "ViewingActivity.csv") -> io.TextIOBase | None:
     """Open ``filename`` from the export: a ZIP, the folder it unzips to, or the file itself."""
     if path.is_dir():
@@ -96,7 +119,7 @@ def _open_export_csv(path: Path, filename: str = "ViewingActivity.csv") -> io.Te
         if not name:
             return None
         return io.TextIOWrapper(zf.open(name), encoding="utf-8-sig", newline="")
-    if path.name != filename:
+    if export_file_name(path) != filename:
         return None
     return open(path, newline="", encoding="utf-8-sig")
 
