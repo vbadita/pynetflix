@@ -13,7 +13,7 @@ from pynetflix import cli, db, stats
 from pynetflix.api import create_app
 from pynetflix.enrich import enrich_titles
 from pynetflix.exporters import export_letterboxd
-from pynetflix.importers import import_data_export
+from pynetflix.importers import import_data_export, import_viewing_activity_csv
 from pynetflix.report import render_wrapped
 from pynetflix.stats import abandoned, wrapped
 from pynetflix.sync import item_to_parsed
@@ -147,6 +147,28 @@ def test_search_names_cast_and_genres(tmp_path):
     client = TestClient(create_app(str(path)))
     assert [t["name"] for t in client.get("/search", params={"q": "lisa vicari"}).json()] == ["Dark"]
     assert client.get("/search").status_code == 422
+
+
+def test_search_ignores_case_and_accents(conn, tmp_path):
+    path = tmp_path / "history.csv"
+    path.write_text('Title,Date\n"Élite: Season 1: Bienvenidos","3/20/24"\n'
+                    '"Dark: Season 1: Déjà vu","3/21/24"\n"鬼滅の刃","3/22/24"\n', encoding="utf-8")
+    import_viewing_activity_csv(conn, path, "Valentin")
+    conn.execute("UPDATE titles SET cast_members = ?, genres = ? WHERE name = 'Élite'",
+                 (json.dumps(["Penélope Cruz", "Itzan Escamilla"]), json.dumps(["Drama"])))
+
+    def found(query):
+        return [t["name"] for t in stats.search(conn, query)]
+
+    for query in ("Élite", "élite", "ELITE", "E\u0301lite", "Penélope", "penelope CRUZ", "elite drama"):
+        assert found(query) == ["Élite"], query
+    assert found("鬼滅") == ["鬼滅の刃"]
+    # The cast is stored as JSON; its escapes and punctuation are not part of anyone's name.
+    assert found("u00e9") == [] and found('"') == []
+
+    assert [h["title"] for h in stats.history(conn, search="elite")] == ["Élite"]
+    assert [h["title"] for h in stats.history(conn, search="DEJA VU")] == ["Dark"]
+    assert stats.history_count(conn, search="déjà") == 1
 
 
 def test_api_total_count_header(tmp_path):
