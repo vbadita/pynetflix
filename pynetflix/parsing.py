@@ -92,6 +92,12 @@ def parse_title(raw: str) -> ParsedTitle:
     return ParsedTitle(name=raw, kind="movie")
 
 
+def fold(text: str) -> str:
+    """``text`` without case or accents, for searching: "Élite" and "elite" fold to the same string."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return unicodedata.normalize("NFC", "".join(c for c in decomposed if not unicodedata.combining(c)))
+
+
 def normalize(name: str) -> str:
     """Key used to match the same title across sources.
 
@@ -99,9 +105,7 @@ def normalize(name: str) -> str:
     script are kept: dropping non-ASCII would give every Japanese or Korean title the same
     empty key and fold them all into one.
     """
-    decomposed = unicodedata.normalize("NFKD", name.casefold())
-    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return unicodedata.normalize("NFC", re.sub(r"[\W_]+", " ", stripped)).strip()
+    return re.sub(r"[\W_]+", " ", fold(name)).strip()
 
 
 def ascii_normalize(name: str) -> str:

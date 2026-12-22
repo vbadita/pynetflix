@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timezone, tzinfo
 from pathlib import Path
 
-from .parsing import ParsedTitle, ascii_normalize, normalize, parse_title
+from .parsing import ParsedTitle, ascii_normalize, fold, normalize, parse_title
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
@@ -118,6 +118,9 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # For searches: SQLite's LIKE only ignores case for a-z, and never ignores accents.
+    conn.create_function("fold", 1, lambda text: fold(text or ""), deterministic=True)
+    conn.create_function("fold_list", 1, _fold_list, deterministic=True)
     conn.executescript(SCHEMA)
     if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
         with conn:
@@ -134,6 +137,11 @@ def connect(path: Path | str) -> sqlite3.Connection:
             conn.execute("UPDATE viewings SET duration_seconds = NULL WHERE duration_seconds = 0")
             conn.execute("PRAGMA user_version = 3")
     return conn
+
+
+def _fold_list(value: str | None) -> str:
+    """Searchable text of a JSON list column. The raw JSON won't do: it spells "é" as "\\u00e9"."""
+    return fold("\n".join(json.loads(value or "[]")))
 
 
 def local_date(utc: datetime, tz: tzinfo | None = None) -> str:

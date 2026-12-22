@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
 from . import db
+from .parsing import fold
 
 
 def profiles(conn: sqlite3.Connection) -> list[dict]:
@@ -34,11 +35,6 @@ def status(conn: sqlite3.Connection) -> dict:
         "ratings": one("SELECT COUNT(*) FROM ratings"),
         "sources": {r[0]: r[1] for r in conn.execute("SELECT source, COUNT(*) FROM viewings GROUP BY source")},
     }
-
-
-def _like(text: str) -> str:
-    """LIKE pattern matching ``text`` literally anywhere (use with ESCAPE '\\')."""
-    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def iso_day(value: "str | date | None", name: str = "date") -> str | None:
@@ -72,8 +68,8 @@ def _history_filter(profile, since, until, kind, search) -> tuple[str, list]:
     if kind:
         where.append("t.kind = ?"); params.append(kind)
     if search:
-        where.append("(t.name LIKE ? ESCAPE '\\' OR v.episode_title LIKE ? ESCAPE '\\')")
-        params += [_like(search)] * 2
+        where.append("(instr(fold(t.name), ?) OR instr(fold(v.episode_title), ?))")
+        params += [fold(search)] * 2
     return ("WHERE " + " AND ".join(where) if where else ""), params
 
 
@@ -169,16 +165,15 @@ def titles(conn: sqlite3.Connection, status: str | None = None, kind: str | None
 
 
 def search(conn: sqlite3.Connection, query: str, limit: int = 50) -> list[dict]:
-    """Titles whose name, cast or genres contain every word of the query (case-insensitive)."""
+    """Titles whose name, cast or genres contain every word of the query, ignoring case and accents."""
     words = query.split()
     if not words:
         return []
     where, params = [], []
     for w in words:
-        like = _like(w)
-        where.append("(name LIKE ? ESCAPE '\\' OR cast_members LIKE ? ESCAPE '\\' "
-                     "OR genres LIKE ? ESCAPE '\\')")
-        params += [like] * 3
+        where.append("(instr(fold(name), ?) OR instr(fold_list(cast_members), ?) "
+                     "OR instr(fold_list(genres), ?))")
+        params += [fold(w)] * 3
     sql = (f"SELECT * FROM titles_view WHERE {' AND '.join(where)} "
            "ORDER BY last_watched_on DESC LIMIT ?")
     return [db.row_to_dict(r) for r in conn.execute(sql, params + [limit])]
