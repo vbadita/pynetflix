@@ -136,6 +136,15 @@ def main(argv: list[str] | None = None) -> None:
     db_path = args.db or str(cfg.db_path)
     conn = db.connect(db_path)
 
+    # import creates the profile it is given, sync matches names against the Netflix account, and
+    # trakt login has no use for one; every other command filters what's already stored.
+    if getattr(args, "profile", None) and args.cmd not in ("import", "sync") \
+            and not (args.cmd == "trakt" and args.action == "login"):
+        try:
+            args.profile = stats.resolve_profile(conn, args.profile)
+        except stats.UnknownProfile as e:
+            sys.exit(str(e))
+
     if args.cmd == "status":
         st = stats.status(conn)
         st["database"] = db_path

@@ -10,8 +10,10 @@ from .config import load_config
 
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import MCPServer as _Server
+    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # 1.x
     from mcp.server.fastmcp import FastMCP as _Server
+    from mcp.server.fastmcp.exceptions import ToolError
 
 
 def build_server(db_path: str | None = None):
@@ -20,6 +22,14 @@ def build_server(db_path: str | None = None):
         "Read-only access to the user's own Netflix viewing history across profiles, enriched with "
         "TMDB metadata. Dates are YYYY-MM-DD. 'removed_from_netflix' is when a title left Netflix "
         "in the user's country; it may be a detection date rather than the exact day."))
+
+    def known_profile(profile: str | None) -> str | None:
+        """The profile in its stored spelling. The SDK only shows the assistant the text of a
+        ToolError, so an unknown name is raised as one: it can then retry with a listed name."""
+        try:
+            return stats.resolve_profile(conn, profile)
+        except stats.UnknownProfile as e:
+            raise ToolError(str(e)) from None
 
     @server.tool()
     def list_profiles() -> list[dict]:
@@ -31,8 +41,8 @@ def build_server(db_path: str | None = None):
                         kind: str | None = None, search: str | None = None, limit: int = 50) -> list[dict]:
         """Viewing history, newest first. since/until are YYYY-MM-DD; kind is 'movie' or 'series';
         search matches title or episode."""
-        return stats.history(conn, profile=profile, since=since, until=until, kind=kind,
-                             search=search, limit=max(1, min(limit, 500)))
+        return stats.history(conn, profile=known_profile(profile), since=since,
+                             until=until, kind=kind, search=search, limit=max(1, min(limit, 500)))
 
     @server.tool()
     def search_titles(query: str, limit: int = 50) -> list[dict]:
@@ -42,27 +52,27 @@ def build_server(db_path: str | None = None):
     @server.tool()
     def ratings(profile: str | None = None, rating: int | None = None) -> list[dict]:
         """Thumbs ratings: -1 thumbs down, 1 thumbs up, 2 love this. Filter by profile or rating."""
-        return stats.ratings(conn, profile=profile, rating=rating)
+        return stats.ratings(conn, profile=known_profile(profile), rating=rating)
 
     @server.tool()
     def my_list(profile: str | None = None, removed_only: bool = False) -> list[dict]:
         """Titles on the Netflix My List, with netflix_status; removed_only keeps those that left Netflix."""
-        return stats.my_list(conn, profile=profile, removed_only=removed_only)
+        return stats.my_list(conn, profile=known_profile(profile), removed_only=removed_only)
 
     @server.tool()
     def wrapped(profile: str | None = None, year: int | None = None, month: int | None = None) -> dict:
         """Yearly or monthly recap: hours, top titles and genres, streaks, binges."""
-        return stats.wrapped(conn, profile=profile, year=year, month=month)
+        return stats.wrapped(conn, profile=known_profile(profile), year=year, month=month)
 
     @server.tool()
     def abandoned_shows(profile: str | None = None, idle_days: int = 60) -> list[dict]:
         """Series started but not finished, flagging ones with a new season out."""
-        return stats.abandoned(conn, profile=profile, idle_days=idle_days)
+        return stats.abandoned(conn, profile=known_profile(profile), idle_days=idle_days)
 
     @server.tool()
     def removed_from_netflix(profile: str | None = None) -> list[dict]:
         """Titles the user watched that have since left Netflix, with when they left."""
-        return removed_titles(conn, profile)
+        return removed_titles(conn, known_profile(profile))
 
     @server.tool()
     def leaving_netflix_soon() -> list[dict]:

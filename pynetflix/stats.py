@@ -18,6 +18,28 @@ def profiles(conn: sqlite3.Connection) -> list[dict]:
            GROUP BY p.id ORDER BY p.name""")]
 
 
+class UnknownProfile(ValueError):
+    """A profile name that isn't in the database (the message lists the ones that are)."""
+
+
+def resolve_profile(conn: sqlite3.Connection, name: str | None) -> str | None:
+    """The stored spelling of a profile name typed by a person or an assistant ("valentin" ->
+    "Valentin"), matched like ``sync --profile``: ignoring case, an exact match first.
+
+    The queries below compare names exactly, so a typo would look like "nothing watched".
+    Raises UnknownProfile instead. None or "" (no profile filter) gives None.
+    """
+    if not name:
+        return None
+    names = [r[0] for r in conn.execute("SELECT name FROM profiles ORDER BY name")]
+    if name in names:
+        return name
+    matches = [n for n in names if n.casefold() == name.casefold()]
+    if len(matches) == 1:
+        return matches[0]
+    raise UnknownProfile(f"No profile named {name!r}. Profiles: {', '.join(names) or 'none imported yet'}")
+
+
 def status(conn: sqlite3.Connection) -> dict:
     """Overview of what's in the database and what still needs doing."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
