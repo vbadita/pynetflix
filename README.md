@@ -129,6 +129,9 @@ your imported data-export viewings (falling back to `US` when there are none).
 | `serve` | REST API (FastAPI): `/profiles`, `/history`, `/titles`, `/titles/removed`, `/ratings`, `/wrapped`, `/wrapped.html` (with previous/next month and year links), ... Paged endpoints (`/history`, `/profiles/{name}/history`, `/titles`) return the total number of matches in an `X-Total-Count` header, so `limit`/`offset` clients know when to stop. |
 | `mcp` | MCP server for assistants |
 
+Profile names are matched ignoring case (`--profile valentin` finds "Valentin"). A name that isn't in
+your database is an error listing the real ones (a 404 from the API), not an empty result.
+
 ### Use it from Claude
 
 ```bash

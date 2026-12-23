@@ -1,9 +1,10 @@
 """Local REST API over your Netflix data.  Run with: pynetflix serve"""
 
 from datetime import date
+from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from . import __version__, db, stats
@@ -40,6 +41,15 @@ def create_app(db_path: str | None = None) -> FastAPI:
     app = FastAPI(title="pynetflix", version=__version__,
                   description="Your Netflix viewing history as a local API.")
 
+    def known_profile(profile: str | None = None) -> str | None:
+        """The profile parameter in its stored spelling, or a 404."""
+        try:
+            return stats.resolve_profile(conn, profile)
+        except stats.UnknownProfile as e:
+            raise HTTPException(404, str(e)) from None
+
+    Profile = Annotated[str | None, Depends(known_profile)]
+
     @app.get("/status")
     def get_status():
         return stats.status(conn)
@@ -49,7 +59,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return stats.profiles(conn)
 
     @app.get("/history")
-    def get_history(response: Response, profile: str | None = None, since: date | None = None,
+    def get_history(response: Response, profile: Profile = None, since: date | None = None,
                     until: date | None = None, kind: str | None = Query(None, pattern="^(movie|series)$"),
                     q: str | None = None, limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         response.headers["X-Total-Count"] = str(stats.history_count(
@@ -58,7 +68,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
                              search=q, limit=limit, offset=offset)
 
     @app.get("/export.csv", response_class=PlainTextResponse)
-    def get_export_csv(profile: str | None = None, since: date | None = None, until: date | None = None,
+    def get_export_csv(profile: Profile = None, since: date | None = None, until: date | None = None,
                        kind: str | None = Query(None, pattern="^(movie|series)$")):
         rows = stats.history(conn, profile=profile, since=since, until=until, kind=kind, limit=10_000_000)
         return PlainTextResponse(history_csv_text(rows), media_type="text/csv", headers={
@@ -68,16 +78,17 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def get_profile_history(response: Response, profile: str, since: date | None = None,
                             until: date | None = None, limit: int = Query(100, ge=1, le=1000),
                             offset: int = Query(0, ge=0)):
+        profile = known_profile(profile)
         response.headers["X-Total-Count"] = str(stats.history_count(
             conn, profile=profile, since=since, until=until))
         return stats.history(conn, profile=profile, since=since, until=until, limit=limit, offset=offset)
 
     @app.get("/ratings")
-    def get_ratings(profile: str | None = None, rating: int | None = Query(None, ge=-1, le=2)):
+    def get_ratings(profile: Profile = None, rating: int | None = Query(None, ge=-1, le=2)):
         return stats.ratings(conn, profile=profile, rating=rating)
 
     @app.get("/my-list")
-    def get_my_list(profile: str | None = None, removed: bool = False):
+    def get_my_list(profile: Profile = None, removed: bool = False):
         return stats.my_list(conn, profile=profile, removed_only=removed)
 
     @app.get("/titles")
@@ -93,7 +104,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return stats.search(conn, q, limit=limit)
 
     @app.get("/titles/removed")
-    def get_removed(profile: str | None = None):
+    def get_removed(profile: Profile = None):
         return removed_titles(conn, profile)
 
     @app.get("/titles/leaving")
@@ -108,18 +119,18 @@ def create_app(db_path: str | None = None) -> FastAPI:
         return t
 
     @app.get("/wrapped")
-    def get_wrapped(profile: str | None = None, year: int | None = Query(None, ge=1, le=9999),
+    def get_wrapped(profile: Profile = None, year: int | None = Query(None, ge=1, le=9999),
                     month: int | None = Query(None, ge=1, le=12)):
         return stats.wrapped(conn, profile=profile, year=year, month=month)
 
     @app.get("/wrapped.html", response_class=HTMLResponse)
-    def get_wrapped_html(profile: str | None = None, year: int | None = Query(None, ge=1, le=9999),
+    def get_wrapped_html(profile: Profile = None, year: int | None = Query(None, ge=1, le=9999),
                          month: int | None = Query(None, ge=1, le=12)):
         w = stats.wrapped(conn, profile=profile, year=year, month=month)
         return render_wrapped(w, links=_wrapped_links(w))
 
     @app.get("/abandoned")
-    def get_abandoned(profile: str | None = None, idle_days: int = Query(60, ge=0)):
+    def get_abandoned(profile: Profile = None, idle_days: int = Query(60, ge=0)):
         return stats.abandoned(conn, profile=profile, idle_days=idle_days)
 
     @app.get("/shared")

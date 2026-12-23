@@ -412,3 +412,57 @@ def test_cli_imports_an_unzipped_data_export_folder(tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--db", str(path), "import", str(empty)])
     assert str(exc.value) == "Import failed: No ViewingActivity.csv found in the export"
+
+
+def test_resolve_profile_ignores_case_and_rejects_unknown_names(conn):
+    with pytest.raises(stats.UnknownProfile, match="none imported yet"):
+        stats.resolve_profile(conn, "Valentin")
+    for name in ("Valentin", "Kids", "KIDS"):
+        db.get_or_create_profile(conn, name)
+    assert stats.resolve_profile(conn, "vaLENtin") == "Valentin"
+    assert stats.resolve_profile(conn, "KIDS") == "KIDS"  # an exact match wins
+    assert stats.resolve_profile(conn, None) is None and stats.resolve_profile(conn, "") is None
+    for name in ("Valentn", "kids"):  # a typo, and a name that could be either of two
+        with pytest.raises(stats.UnknownProfile, match="Profiles: KIDS, Kids, Valentin"):
+            stats.resolve_profile(conn, name)
+
+
+def test_cli_profile_names(tmp_path, capsys):
+    # A typo or different case used to look like "nothing watched", and wrote empty export files.
+    path, _ = _seeded(tmp_path)
+    cli.main(["--db", str(path), "history", "--profile", "valentin"])
+    assert {r["profile"] for r in json.loads(capsys.readouterr().out)} == {"Valentin"}
+    out = tmp_path / "out.csv"
+    for args in (["history"], ["export", str(out)], ["letterboxd", str(out)], ["wrapped"], ["abandoned"],
+                 ["removed"], ["ratings"], ["my-list"]):
+        with pytest.raises(SystemExit, match="No profile named 'Valentn'. Profiles: Kids, Valentin"):
+            cli.main(["--db", str(path), *args, "--profile", "Valentn"])
+    assert not out.exists()
+    # import still creates the profile it is given.
+    new = tmp_path / "new.csv"
+    new.write_text("Title,Date\nThe Irishman,1/2/24\n")
+    cli.main(["--db", str(path), "import", str(new), "--profile", "Guest"])
+    assert "Guest" in {p["name"] for p in stats.profiles(db.connect(path))}
+
+
+def test_api_profile_names(tmp_path):
+    path, _ = _seeded(tmp_path)
+    client = TestClient(create_app(str(path)))
+    for url in ("/history", "/profiles/valentin/history"):
+        rows = client.get(url, params={"profile": "valentin"}).json()
+        assert rows and {r["profile"] for r in rows} == {"Valentin"}
+    for url in ("/history", "/export.csv", "/ratings", "/my-list", "/titles/removed", "/wrapped",
+                "/wrapped.html", "/abandoned", "/profiles/Nobody/history"):
+        resp = client.get(url, params={"profile": "Nobody"})
+        assert resp.status_code == 404 and "Profiles: Kids, Valentin" in resp.json()["detail"], url
+    params = client.get("/openapi.json").json()["paths"]["/history"]["get"]["parameters"]
+    assert any(p["name"] == "profile" and p["in"] == "query" and not p["required"] for p in params)
+
+
+def test_mcp_profile_names(tmp_path):
+    from pynetflix.mcp_server import build_server
+    path, _ = _seeded(tmp_path)
+    server = build_server(str(path))
+    assert "Valentin" in str(asyncio.run(server.call_tool("viewing_history", {"profile": "valentin"})))
+    with pytest.raises(Exception, match="No profile named 'Nobody'. Profiles: Kids, Valentin"):
+        asyncio.run(server.call_tool("wrapped", {"profile": "Nobody"}))
