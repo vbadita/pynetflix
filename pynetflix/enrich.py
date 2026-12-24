@@ -81,12 +81,13 @@ def _enrich_one(conn: sqlite3.Connection, tmdb: TMDB, country: str,
         if not tmdb_id:
             hit = tmdb.search(row["name"], kind)
             if hit is None and kind == "movie":
-                series_id = db.merge_movie_into_series(conn, title_id)
-                if series_id:
+                show, sep, _ = row["name"].partition(": ")
+                hit = tmdb.search(show, "series") if sep else None
+                # Only "Show: Episode" of a real show is an episode. A movie TMDB doesn't know
+                # ("Some Film: The Sequel") must stay a movie, not become a made-up series.
+                if hit or (sep and db.find_title(conn, show, "series")):
+                    title_id, kind = db.merge_movie_into_series(conn, title_id), "series"
                     reclassified = True
-                    hit = tmdb.search(conn.execute("SELECT name FROM titles WHERE id = ?",
-                                                   (series_id,)).fetchone()["name"], "series")
-                    title_id, kind = series_id, "series"
             if hit is None:
                 conn.execute("UPDATE titles SET enriched_at = ? WHERE id = ?", (db.today(), title_id))
                 return title_id, False, reclassified, 0

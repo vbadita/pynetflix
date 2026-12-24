@@ -148,6 +148,27 @@ def test_movie_with_colon_reclassified_as_series(conn):
         path.unlink()
 
 
+def test_movie_with_colon_unknown_to_tmdb_stays_a_movie(conn, tmp_path):
+    path = tmp_path / "history.csv"
+    path.write_text('Title,Date\n"Obscure Film: The Sequel","6/1/24"\n')
+    import_viewing_activity_csv(conn, path, "Valentin")
+    r = enrich_titles(conn, FakeTMDB(), "RO")
+    assert (r.not_found, r.reclassified) == (1, 0)
+    assert [tuple(t) for t in conn.execute("SELECT name, kind FROM titles")] == [
+        ("Obscure Film: The Sequel", "movie")]
+    assert stats.history(conn)[0]["episode_title"] is None
+
+
+def test_movie_with_colon_joins_a_series_already_in_the_history(conn, tmp_path):
+    # TMDB doesn't know the show, but other episodes prove it is one.
+    path = tmp_path / "history.csv"
+    path.write_text('Title,Date\n"Local Show: Season 1: Pilot","6/1/24"\n"Local Show: Special","6/2/24"\n')
+    import_viewing_activity_csv(conn, path, "Valentin")
+    assert enrich_titles(conn, FakeTMDB(), "RO").reclassified == 1
+    assert [tuple(t) for t in conn.execute("SELECT name, kind FROM titles")] == [("Local Show", "series")]
+    assert {h["episode_title"] for h in stats.history(conn)} == {"Pilot", "Special"}
+
+
 def test_reclassified_movie_keeps_details_of_a_duplicate_watch(conn):
     from pynetflix import db
     from pynetflix.parsing import ParsedTitle

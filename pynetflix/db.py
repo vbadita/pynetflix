@@ -293,6 +293,13 @@ def get_or_create_title(conn: sqlite3.Connection, parsed: ParsedTitle,
     ).lastrowid
 
 
+def find_title(conn: sqlite3.Connection, name: str, kind: str) -> int | None:
+    """Id of the stored title with this name (matched like imports do), or None."""
+    row = conn.execute("SELECT id FROM titles WHERE normalized_name = ? AND kind = ?",
+                       (normalize(name), kind)).fetchone()
+    return row["id"] if row else None
+
+
 def merge_movie_into_series(conn: sqlite3.Connection, title_id: int) -> int | None:
     """Turn a wrongly parsed "Show: Episode" movie into an episode of the series "Show"."""
     row = conn.execute("SELECT name, normalized_name FROM titles WHERE id = ?", (title_id,)).fetchone()
