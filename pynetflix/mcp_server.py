@@ -4,6 +4,10 @@ Add to Claude Code:     claude mcp add pynetflix -- pynetflix mcp
 Add to Claude Desktop:  {"mcpServers": {"pynetflix": {"command": "pynetflix", "args": ["mcp"]}}}
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Literal
+
 from . import db, stats
 from .availability import leaving_soon, removed_titles
 from .config import load_config
@@ -16,6 +20,18 @@ except ImportError:  # 1.x
     from mcp.server.fastmcp.exceptions import ToolError
 
 
+@contextmanager
+def _readable_errors() -> Iterator[None]:
+    """Pass a rejected argument's message (bad date, month 13, unknown profile) on to the assistant.
+
+    The 2.x SDK only shows it the text of a ToolError. Any other exception becomes a bare
+    "Error executing tool ...", which doesn't say what to fix before retrying."""
+    try:
+        yield
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+
+
 def build_server(db_path: str | None = None):
     conn = db.connect(db_path or load_config().db_path)
     server = _Server("pynetflix", instructions=(
@@ -24,12 +40,10 @@ def build_server(db_path: str | None = None):
         "in the user's country; it may be a detection date rather than the exact day."))
 
     def known_profile(profile: str | None) -> str | None:
-        """The profile in its stored spelling. The SDK only shows the assistant the text of a
-        ToolError, so an unknown name is raised as one: it can then retry with a listed name."""
-        try:
+        """The profile in its stored spelling. An unknown name is an error listing the real ones,
+        so the assistant can retry with one of those."""
+        with _readable_errors():
             return stats.resolve_profile(conn, profile)
-        except stats.UnknownProfile as e:
-            raise ToolError(str(e)) from None
 
     @server.tool()
     def list_profiles() -> list[dict]:
@@ -38,11 +52,13 @@ def build_server(db_path: str | None = None):
 
     @server.tool()
     def viewing_history(profile: str | None = None, since: str | None = None, until: str | None = None,
-                        kind: str | None = None, search: str | None = None, limit: int = 50) -> list[dict]:
+                        kind: Literal["movie", "series"] | None = None, search: str | None = None,
+                        limit: int = 50) -> list[dict]:
         """Viewing history, newest first. since/until are YYYY-MM-DD; kind is 'movie' or 'series';
         search matches title or episode."""
-        return stats.history(conn, profile=known_profile(profile), since=since,
-                             until=until, kind=kind, search=search, limit=max(1, min(limit, 500)))
+        with _readable_errors():
+            return stats.history(conn, profile=known_profile(profile), since=since,
+                                 until=until, kind=kind, search=search, limit=max(1, min(limit, 500)))
 
     @server.tool()
     def search_titles(query: str, limit: int = 50) -> list[dict]:
@@ -50,7 +66,7 @@ def build_server(db_path: str | None = None):
         return stats.search(conn, query, limit=max(1, min(limit, 500)))
 
     @server.tool()
-    def ratings(profile: str | None = None, rating: int | None = None) -> list[dict]:
+    def ratings(profile: str | None = None, rating: Literal[-1, 1, 2] | None = None) -> list[dict]:
         """Thumbs ratings: -1 thumbs down, 1 thumbs up, 2 love this. Filter by profile or rating."""
         return stats.ratings(conn, profile=known_profile(profile), rating=rating)
 
@@ -62,12 +78,14 @@ def build_server(db_path: str | None = None):
     @server.tool()
     def wrapped(profile: str | None = None, year: int | None = None, month: int | None = None) -> dict:
         """Yearly or monthly recap: hours, top titles and genres, streaks, binges."""
-        return stats.wrapped(conn, profile=known_profile(profile), year=year, month=month)
+        with _readable_errors():
+            return stats.wrapped(conn, profile=known_profile(profile), year=year, month=month)
 
     @server.tool()
     def abandoned_shows(profile: str | None = None, idle_days: int = 60) -> list[dict]:
         """Series started but not finished, flagging ones with a new season out."""
-        return stats.abandoned(conn, profile=known_profile(profile), idle_days=idle_days)
+        with _readable_errors():
+            return stats.abandoned(conn, profile=known_profile(profile), idle_days=idle_days)
 
     @server.tool()
     def removed_from_netflix(profile: str | None = None) -> list[dict]:
