@@ -466,3 +466,32 @@ def test_mcp_profile_names(tmp_path):
     assert "Valentin" in str(asyncio.run(server.call_tool("viewing_history", {"profile": "valentin"})))
     with pytest.raises(Exception, match="No profile named 'Nobody'. Profiles: Kids, Valentin"):
         asyncio.run(server.call_tool("wrapped", {"profile": "Nobody"}))
+
+
+@pytest.mark.parametrize("tool, args, message", [
+    ("viewing_history", {"since": "last week"}, "since must be a date like 2025-01-31, not 'last week'"),
+    ("viewing_history", {"until": "2024-3-1"}, "until must be a date like 2025-01-31, not '2024-3-1'"),
+    ("viewing_history", {"kind": "show"}, "'movie' or 'series'"),
+    ("ratings", {"rating": 5}, "-1, 1 or 2"),
+    ("wrapped", {"year": 2024, "month": 13}, "month must be between 1 and 12, not 13"),
+    ("wrapped", {"year": 0}, "year must be between 1 and 9999, not 0"),
+    ("abandoned_shows", {"idle_days": -1}, "idle_days must be 0 or more, not -1"),
+])
+def test_mcp_bad_arguments_are_explained(tmp_path, tool, args, message):
+    from pynetflix.mcp_server import ToolError, build_server
+    path, _ = _seeded(tmp_path)
+    server = build_server(str(path))
+    # A ToolError is the only exception whose text the SDK passes on to the assistant.
+    with pytest.raises(ToolError) as e:
+        asyncio.run(server.call_tool(tool, args))
+    assert message in str(e.value)
+
+
+def test_mcp_valid_filters_still_work(tmp_path):
+    from pynetflix.mcp_server import build_server
+    path, _ = _seeded(tmp_path)
+    server = build_server(str(path))
+    for tool, args in [("viewing_history", {"since": "2024-01-01", "kind": "series"}),
+                       ("viewing_history", {"kind": None}), ("ratings", {"rating": -1}),
+                       ("wrapped", {"year": 2024, "month": 4}), ("abandoned_shows", {"idle_days": 0})]:
+        asyncio.run(server.call_tool(tool, args))

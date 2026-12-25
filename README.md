@@ -139,7 +139,9 @@ claude mcp add pynetflix -- pynetflix mcp
 ```
 
 Then ask things like "what did I watch last weekend?", "which shows did I abandon that have a new
-season?" or "what did I watch that's no longer on Netflix?".
+season?" or "what did I watch that's no longer on Netflix?". If the assistant passes something
+invalid (a date like "last week", month 13, a profile or kind that doesn't exist), it is told what
+was wrong so it can correct itself, rather than getting an empty result.
 
 ### Python
 
