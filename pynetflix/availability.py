@@ -47,10 +47,16 @@ def record_availability(conn: sqlite3.Connection, title_id: int, country: str, a
         return
 
     removed_on = row["netflix_removed_on"]
+    detected = row["netflix_removed_detected_at"] if row["netflix_status"] == "removed" else None
+    # Watched again after the recorded removal: it came back and left once more between checks,
+    # so the old dates are about a previous departure.
+    if last_seen and removed_on and removed_on < last_seen:
+        removed_on = None
+    if last_seen and detected and detected < last_seen:
+        detected = None
     leaving = row["netflix_leaving_on"]
     if not removed_on and leaving and leaving <= checked_on and (not last_seen or leaving >= last_seen):
         removed_on = leaving
-    detected = row["netflix_removed_detected_at"] if row["netflix_status"] == "removed" else None
     conn.execute(
         """UPDATE titles SET netflix_status = 'removed', netflix_last_seen_available = ?,
                netflix_removed_detected_at = ?, netflix_removed_on = ?,

@@ -338,6 +338,44 @@ def test_leaving_soon_uses_local_date(conn, monkeypatch):
     assert leaving_soon(conn, today="2024-07-01") == []
 
 
+@pytest.mark.parametrize("notice", [None, "2026-01-01"])
+def test_rewatch_after_removal_restarts_the_removal_window(conn, notice):
+    from pynetflix import db
+    from pynetflix.availability import removed_titles
+    from pynetflix.parsing import parse_title
+
+    profile_id = db.get_or_create_profile(conn, "Ann")
+    parsed = parse_title("Heat")
+    title_id = db.get_or_create_title(conn, parsed)
+
+    def watched(day):
+        db.upsert_viewing(conn, profile_id=profile_id, title_id=title_id, parsed=parsed,
+                          raw_title="Heat", watched_on=day, source="csv")
+
+    def removal():
+        t = removed_titles(conn)[0]
+        return t["removed_from_netflix"], t["removed_precision"]
+
+    watched("2025-12-01")
+    record_leaving_notice(conn, title_id, notice)
+    record_availability(conn, title_id, "RO", False, "2026-01-02")
+    first = (notice, "exact") if notice else ("2026-01-02", "between 2025-12-01 and 2026-01-02")
+    assert removal() == first
+    record_availability(conn, title_id, "RO", False, "2026-01-03")
+    assert removal() == first  # later checks don't move the date
+
+    # It came back and was watched, then left again before a check saw it available.
+    watched("2026-02-01")
+    record_availability(conn, title_id, "RO", False, "2026-02-10")
+    assert removal() == ("2026-02-10", "between 2026-02-01 and 2026-02-10")
+
+    # The second departure can still get an exact date from a new notice.
+    watched("2026-03-01")
+    record_leaving_notice(conn, title_id, "2026-03-05")
+    record_availability(conn, title_id, "RO", False, "2026-03-06")
+    assert removal() == ("2026-03-05", "exact")
+
+
 def test_check_availability_survives_tmdb_errors(conn):
     import requests
 

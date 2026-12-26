@@ -72,6 +72,8 @@ Every title gets these fields (in `titles`, `titles_view`, the API and `export`)
 Netflix doesn't publish removal dates, so pynetflix works them out:
 
 1. **Your history is evidence.** If you watched something on 2024-02-01, it was on Netflix that day.
+   If you watch a title again after it was marked removed, the old removal date is dropped at the
+   next check and, if it is gone again, a new one is recorded.
 2. **Availability checks.** `enrich` and `check-availability` ask TMDB (JustWatch data) whether each
    title is on Netflix in `NETFLIX_COUNTRY`. The first check that finds it gone sets the removal date.
 3. **Exact dates.** `pynetflix sync --check-leaving 50` reads Netflix's own "Last day to watch"
