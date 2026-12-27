@@ -141,8 +141,7 @@ def import_ratings(conn: sqlite3.Connection, path: Path | str) -> int:
             profile = (r.get("Profile Name") or "").strip()
             if rating is None or not name or not profile:
                 continue  # star ratings, or rows with no title or profile to attach them to
-            parsed = parse_title(name)
-            title_id = db.get_or_create_title(conn, parsed)
+            title_id = db.title_for_bare_name(conn, name)
             profile_id = db.get_or_create_profile(conn, profile)
             rated_at = (r.get("Event Utc Ts") or "").strip() or None
             conn.execute(
@@ -172,8 +171,7 @@ def import_my_list(conn: sqlite3.Connection, path: Path | str) -> int:
             profile = (r.get("Profile Name") or "").strip()
             if not name or not profile:
                 continue
-            parsed = parse_title(name)
-            title_id = db.get_or_create_title(conn, parsed)
+            title_id = db.title_for_bare_name(conn, name)
             profile_id = db.get_or_create_profile(conn, profile)
             if profile_id not in cleared:
                 conn.execute("DELETE FROM my_list WHERE profile_id = ?", (profile_id,))

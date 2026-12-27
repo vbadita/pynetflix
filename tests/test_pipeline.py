@@ -224,6 +224,42 @@ def test_ratings_import(conn):
     assert {h["profile"]: h["rating"] for h in irishman} == {"Valentin": -1, "Kids": 1}
 
 
+def test_ratings_and_my_list_attach_to_the_watched_series(conn, tmp_path):
+    from pynetflix.importers import import_my_list, import_ratings
+    ratings, my_list = tmp_path / "Ratings.csv", tmp_path / "MyList.csv"
+    ratings.write_text("Profile Name,Title Name,Thumbs Value,Event Utc Ts\n"
+                       "Valentin,Dark,3,2024-03-20 10:00:00\n")
+    my_list.write_text("Profile Name,Title Name,Utc Title Add Date\nValentin,Dark,2024-03-01\n")
+
+    # Before any history there's no telling that "Dark" is a series: it is stored as a movie.
+    import_ratings(conn, ratings)
+    import_my_list(conn, my_list)
+    assert [r["kind"] for r in stats.ratings(conn)] == ["movie"]
+    record_availability(conn, stats.ratings(conn)[0]["title_id"], "RO", True)
+
+    import_data_export(conn, FIXTURES / "netflix-report.zip")
+    # Importing either file again moves both to the series and drops the made-up movie.
+    import_my_list(conn, my_list)
+    assert [(r["rating"], r["kind"]) for r in stats.ratings(conn)] == [(2, "series")]
+    assert [r["kind"] for r in stats.my_list(conn)] == ["series"]
+    import_ratings(conn, ratings)
+    assert [t["kind"] for t in stats.search(conn, "dark")] == ["series"]
+    assert {h["rating"] for h in stats.history(conn, profile="Valentin", search="dark")} == {2}
+
+
+def test_rating_stays_on_a_watched_movie_named_like_a_series(conn, tmp_path):
+    from pynetflix.importers import import_ratings
+    history = tmp_path / "history.csv"
+    history.write_text('Title,Date\n"Death Note",2024-01-05\n"Death Note: Season 1: Rebirth",2024-01-06\n')
+    import_viewing_activity_csv(conn, history, "Valentin")
+    ratings = tmp_path / "Ratings.csv"
+    ratings.write_text("Profile Name,Title Name,Thumbs Value,Event Utc Ts\n"
+                       "Valentin,Death Note,1,2024-01-07 10:00:00\n")
+    import_ratings(conn, ratings)
+    assert [r["kind"] for r in stats.ratings(conn)] == ["movie"]
+    assert len(stats.titles(conn)) == 2
+
+
 def test_ratings_import_skips_rows_without_profile(conn, tmp_path):
     from pynetflix.importers import import_ratings
     path = tmp_path / "Ratings.csv"
