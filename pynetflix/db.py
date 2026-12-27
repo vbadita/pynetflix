@@ -300,6 +300,34 @@ def find_title(conn: sqlite3.Connection, name: str, kind: str) -> int | None:
     return row["id"] if row else None
 
 
+def title_for_bare_name(conn: sqlite3.Connection, name: str) -> int:
+    """Title for a name that comes without season or episode, as in Ratings.csv and MyList.csv.
+
+    Those files call a series just "Dark", which parse_title can only read as a movie. When your
+    history has a series with that name (and you never watched a movie called the same), use the
+    series. A movie row an earlier import made up for it is folded into the series.
+    """
+    series_id = find_title(conn, name, "series")
+    if series_id is None:
+        return get_or_create_title(conn, parse_title(name))
+    movie_id = find_title(conn, name, "movie")
+    if movie_id is None:
+        return series_id
+    if conn.execute("SELECT 1 FROM viewings WHERE title_id = ?", (movie_id,)).fetchone():
+        return movie_id  # both were watched: nothing tells which one is meant
+    _move_ratings_and_my_list(conn, movie_id, series_id)
+    conn.execute("DELETE FROM availability_log WHERE title_id = ?", (movie_id,))
+    conn.execute("DELETE FROM titles WHERE id = ?", (movie_id,))
+    return series_id
+
+
+def _move_ratings_and_my_list(conn: sqlite3.Connection, from_id: int, to_id: int) -> None:
+    """Re-attach ratings and My List entries to another title; entries it already has win."""
+    for table in ("ratings", "my_list"):
+        conn.execute(f"UPDATE OR IGNORE {table} SET title_id = ? WHERE title_id = ?", (to_id, from_id))
+        conn.execute(f"DELETE FROM {table} WHERE title_id = ?", (from_id,))
+
+
 def merge_movie_into_series(conn: sqlite3.Connection, title_id: int) -> int | None:
     """Turn a wrongly parsed "Show: Episode" movie into an episode of the series "Show"."""
     row = conn.execute("SELECT name, normalized_name FROM titles WHERE id = ?", (title_id,)).fetchone()
@@ -320,10 +348,7 @@ def merge_movie_into_series(conn: sqlite3.Connection, title_id: int) -> int | No
             conn.execute("UPDATE viewings SET title_id = ?, episode_title = ?, dedup_key = ? WHERE id = ?",
                          (series_id, episode, key, v["id"]))
     conn.execute("DELETE FROM availability_log WHERE title_id = ?", (title_id,))
-    conn.execute("UPDATE OR IGNORE ratings SET title_id = ? WHERE title_id = ?", (series_id, title_id))
-    conn.execute("UPDATE OR IGNORE my_list SET title_id = ? WHERE title_id = ?", (series_id, title_id))
-    conn.execute("DELETE FROM my_list WHERE title_id = ?", (title_id,))
-    conn.execute("DELETE FROM ratings WHERE title_id = ?", (title_id,))
+    _move_ratings_and_my_list(conn, title_id, series_id)
     conn.execute("UPDATE title_aliases SET title_id = ? WHERE title_id = ?", (series_id, title_id))
     conn.execute("DELETE FROM titles WHERE id = ?", (title_id,))
     conn.execute("INSERT OR REPLACE INTO title_aliases (normalized_name, title_id) VALUES (?, ?)",
