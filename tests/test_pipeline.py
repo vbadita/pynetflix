@@ -326,6 +326,24 @@ def test_my_list_import_flags_removed(conn, tmp_path):
     assert import_my_list(conn, tmp_path / "nothing.csv") == 0
 
 
+def test_removed_titles_leaves_out_titles_never_watched(conn, tmp_path):
+    # A My List or rated title that left Netflix was listed as "last watched None".
+    from pynetflix.importers import import_my_list, import_ratings
+    import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
+    my_list, ratings = tmp_path / "MyList.csv", tmp_path / "Ratings.csv"
+    my_list.write_text("Profile Name,Title Name,Utc Title Add Date\n"
+                       "Valentin,Roma,2024-03-01\nValentin,The Irishman,2024-01-01\n")
+    ratings.write_text("Profile Name,Title Name,Thumbs Value,Event Utc Ts\n"
+                       "Valentin,Okja,2,2024-03-01 10:00:00\n")
+    assert import_my_list(conn, my_list) == 2 and import_ratings(conn, ratings) == 1
+    for (title_id,) in conn.execute("SELECT id FROM titles WHERE name IN ('Roma', 'Okja', 'The Irishman')"):
+        record_availability(conn, title_id, "RO", available=False)
+
+    assert [t["name"] for t in removed_titles(conn)] == ["The Irishman"]
+    assert [t["name"] for t in removed_titles(conn, "Valentin")] == ["The Irishman"]
+    assert {t["title"] for t in stats.my_list(conn, removed_only=True)} == {"Roma", "The Irishman"}
+
+
 def test_my_list_reimport_drops_removed_entries(conn, tmp_path):
     from pynetflix.importers import import_my_list
     header = "Profile Name,Title Name,Country,Utc Title Add Date\n"
