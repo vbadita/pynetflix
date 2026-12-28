@@ -122,13 +122,16 @@ def check_availability(conn: sqlite3.Connection, tmdb: TMDB, country: str,
 
 
 def removed_titles(conn: sqlite3.Connection, profile: str | None = None) -> list[dict]:
-    """Titles you watched that are no longer on Netflix, newest removal first."""
-    query = "SELECT * FROM titles_view WHERE netflix_status = 'removed'"
+    """Titles you watched that are no longer on Netflix, newest removal first.
+
+    Titles known only from Ratings.csv or MyList.csv were never watched, so they are left out;
+    ``stats.my_list(removed_only=True)`` lists the My List ones."""
+    watched = "SELECT v.title_id FROM viewings v JOIN profiles p ON p.id = v.profile_id"
     params: tuple = ()
     if profile:
-        query += (" AND id IN (SELECT title_id FROM viewings v JOIN profiles p ON p.id = v.profile_id"
-                  " WHERE p.name = ?)")
+        watched += " WHERE p.name = ?"
         params = (profile,)
+    query = f"SELECT * FROM titles_view WHERE netflix_status = 'removed' AND id IN ({watched})"
     query += " ORDER BY removed_from_netflix DESC"
     return [db.row_to_dict(r) for r in conn.execute(query, params)]
 
