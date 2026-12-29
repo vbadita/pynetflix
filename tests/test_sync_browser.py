@@ -261,6 +261,39 @@ def test_sync_reports_unexpected_page(tmp_path, monkeypatch):
         sync.sync(db.connect(tmp_path / "x.db"), session)
 
 
+def test_sync_skips_a_profile_without_activity(tmp_path, monkeypatch, capsys):
+    # A brand-new profile has no rows. It comes first here: it used to abort the whole sync, so
+    # the profiles after it, the leaving notices and the session refresh were all lost.
+    from pynetflix.cli import main
+
+    monkeypatch.setenv("PYNETFLIX_HOME", str(tmp_path))
+    session = tmp_path / "session.json"
+    session.write_text(json.dumps({"cookies": [], "origins": []}))
+    session.chmod(0o644)
+
+    def handler(route):
+        url = route.request.url
+        if url.endswith("/account/profiles"):
+            return route.fulfill(body=PROFILES_HTML, content_type="text/html")
+        if "/settings/viewed/AAAA" in url:
+            return route.fulfill(body="<html><title>Activity</title><body></body></html>",
+                                 content_type="text/html")
+        if "/settings/viewed/" in url:
+            return route.fulfill(body=ACTIVITY_HTML, content_type="text/html")
+        return route.fulfill(body="<p>Last day to watch: March 14, 2099</p>", content_type="text/html")
+
+    monkeypatch.setattr(sync, "_playwright", lambda: _wrapped(handler))
+    monkeypatch.setattr(sync, "FIRST_ROWS_TIMEOUT_MS", 1_000)
+    main(["sync", "--check-leaving", "5"])
+    out, err = capsys.readouterr()
+    assert "Valentin (skipped: no viewing activity read), Kids (1 items)" in out
+    assert "1 'last day to watch' notices found" in out
+    assert "Could not sync profile Valentin: No viewing activity found" in err
+    assert session.stat().st_mode & 0o777 == 0o600  # the session was still refreshed
+    conn = db.connect(tmp_path / "pynetflix.db")
+    assert [p["name"] for p in stats.profiles(conn)] == ["Kids"]
+
+
 def test_parse_activity_dates():
     assert sync.parse_activity_dates(["21.10.26", "11.1.26"]) == ["2026-10-21", "2026-01-11"]
     assert sync.parse_activity_dates(["3/14/2026", "1/2/2026"]) == ["2026-03-14", "2026-01-02"]  # 14 => month first

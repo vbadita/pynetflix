@@ -47,6 +47,11 @@ def _write_failed(path: Path, e: OSError) -> str:
     return f"Could not write {path}: {e.strerror or e}"
 
 
+def _report_failed_profiles(result) -> None:
+    for name, reason in result.failed.items():
+        print(f"Could not sync profile {name}: {reason}", file=sys.stderr)
+
+
 def _print(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
@@ -200,6 +205,7 @@ def main(argv: list[str] | None = None) -> None:
         except SyncError as e:
             sys.exit(f"Sync failed: {e}")
         print(f"{r.added} new, {r.merged} already known. Profiles: {', '.join(r.profiles)}")
+        _report_failed_profiles(r)
         if args.check_leaving:
             print(f"{r.leaving_notices} 'last day to watch' notices found")
             if r.leaving_failed:
@@ -236,6 +242,7 @@ def main(argv: list[str] | None = None) -> None:
                 # a window and waiting for one. Run interactively, it asks as `sync` does.
                 r = sync(conn, cfg.session_path, pin_prompt=sys.stdin.isatty())
                 print(f"Sync: {r.added} new viewings from {', '.join(r.profiles)}")
+                _report_failed_profiles(r)
             except Exception as e:  # sync breaks when Netflix changes its site; keep watching
                 print(f"Sync failed ({e}); continuing with availability check", file=sys.stderr)
         country = resolve_country(conn, cfg.country)
