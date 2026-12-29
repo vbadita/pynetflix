@@ -68,6 +68,7 @@ class SyncResult:
     added: int = 0
     merged: int = 0
     profiles: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)  # profile name -> why it couldn't be read
     leaving_notices: int = 0
     leaving_failed: int = 0  # title pages that didn't load during the leaving-notice check
 
@@ -339,7 +340,11 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
     With ``pin_prompt=False`` (unattended runs such as cron) PIN-locked profiles are skipped
     instead: nobody is there to type the PIN, and waiting minutes for it would hold up the rest.
     They are also skipped when no window can be opened (no display), rather than failing the
-    whole sync and losing the session refresh and leaving-notice check."""
+    whole sync and losing the session refresh and leaving-notice check.
+
+    A profile whose activity can't be read (typically a new one with no history yet) is reported
+    in ``result.failed`` and the others are still synced. SyncError is raised only when no
+    profile could be read, which points at an expired session or a changed page."""
     if check_leaving < 0:  # LIMIT -1 would open the page of every title ever watched
         raise ValueError(f"check_leaving must be 0 or more, not {check_leaving}")
     if not session_path.exists():
@@ -366,11 +371,18 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
             targets = [((profiles or ["default"])[0], None)]
 
         locked: list[tuple[str, str | None]] = []
+        synced = 0
+        first_error: SyncError | None = None
         for name, guid in targets:
             try:
                 _sync_profile(conn, page, name, guid, max_pages, result)
+                synced += 1
             except PinRequired:
                 locked.append((name, guid))
+            except SyncError as e:
+                first_error = first_error or e
+                result.failed[name] = str(e)
+                result.profiles.append(f"{name} (skipped: no viewing activity read)")
 
         pin_browser = None
         if locked and pin_prompt:
@@ -384,11 +396,16 @@ def sync(conn: sqlite3.Connection, session_path: Path, profiles: list[str] | Non
             for name, guid in locked:
                 try:
                     _sync_profile(conn, pin_page, name, guid, max_pages, result, PIN_WAIT_MINUTES * 60_000)
+                    synced += 1
                 except Exception as e:
                     result.profiles.append(f"{name} (skipped: PIN not entered, {type(e).__name__})")
             pin_browser.close()
         else:
             result.profiles += [f"{name} (skipped: PIN-locked)" for name, _ in locked]
+
+        if first_error and not synced:
+            browser.close()
+            raise first_error
 
         if check_leaving:
             result.leaving_notices = _check_leaving(conn, page, check_leaving, result)

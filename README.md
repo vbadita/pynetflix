@@ -166,6 +166,8 @@ in the meantime. If a profile is PIN-locked, `sync` finishes the other profiles 
 a visible browser window so you can type the PIN yourself (pynetflix never sees or stores it).
 `watch` run from cron (no terminal) skips PIN-locked profiles instead of waiting for a PIN, and
 so does `sync` when no window can be opened (e.g. over SSH); the other profiles are still synced.
+A profile whose activity can't be read, such as a new one with no history yet, is skipped and
+reported too; `sync` only fails if no profile could be read (usually an expired session).
 `sync --profile NAME` (repeatable) limits it to those profiles; names match case-insensitively,
 and a name that isn't on the account stops with the list of real profile names.
 
