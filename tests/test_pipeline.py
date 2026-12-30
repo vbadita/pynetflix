@@ -854,3 +854,26 @@ def test_export_takes_device_and_country_from_the_first_session(conn, tmp_path):
     row = conn.execute("SELECT watched_at, duration_seconds, device, country FROM viewings").fetchone()
     assert dict(row) == {"watched_at": "2024-03-15T19:00:00Z", "duration_seconds": 110 * 60,
                          "device": "Samsung TV", "country": "RO"}
+
+
+def test_enrich_numbers_episodes_netflix_only_calls_episode_n(conn, tmp_path):
+    csv = tmp_path / "h.csv"
+    csv.write_text('Title,Date\n"Dark: Season 1: Episode 2","3/15/24"\n'
+                   '"Dark: Season 1: Episode 9","3/16/24"\n'  # TMDB's season has no episode 9
+                   '"Dark: Part 1: Episode 3","3/17/24"\n', encoding="utf-8")
+    import_viewing_activity_csv(conn, csv, "Valentin")
+    tmdb = FakeTMDB()
+    assert enrich_titles(conn, tmdb, "RO").episodes_filled == 1
+    numbers = {h["watched_on"]: h["episode_number"] for h in stats.history(conn)}
+    assert numbers == {"2024-03-15": 2, "2024-03-16": None, "2024-03-17": None}
+
+
+def test_enrich_prefers_the_episode_name_over_its_number(conn, tmp_path):
+    csv = tmp_path / "h.csv"
+    csv.write_text('Title,Date\n"Dark: Season 1: Episode 2","3/15/24"\n', encoding="utf-8")
+    import_viewing_activity_csv(conn, csv, "Valentin")
+    tmdb = FakeTMDB()
+    tmdb.season = lambda tmdb_id, n: {"episodes": [{"episode_number": 2, "name": "Episode 1"},
+                                                   {"episode_number": 3, "name": "Episode 2"}]}
+    enrich_titles(conn, tmdb, "RO")
+    assert stats.history(conn)[0]["episode_number"] == 3

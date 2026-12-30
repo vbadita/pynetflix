@@ -9,7 +9,7 @@ import requests
 
 from . import db
 from .availability import record_availability
-from .parsing import normalize
+from .parsing import generic_episode_number, normalize
 from .tmdb import IMAGE_BASE, TMDB, on_netflix
 
 
@@ -49,7 +49,10 @@ def _apply_details(conn: sqlite3.Connection, title_id: int, kind: str, d: dict) 
 
 
 def fill_episode_numbers(conn: sqlite3.Connection, tmdb: TMDB, title_id: int, tmdb_id: int) -> int:
-    """CSV exports only have episode names; look the numbers up per season on TMDB."""
+    """CSV exports only have episode names; look the numbers up per season on TMDB.
+
+    Netflix calls many episodes just "Episode 3" (or "Folge 3", "Episodul 3") where TMDB has a real
+    name. When no name matches, that number is used, provided TMDB's season has such an episode."""
     seasons = [r[0] for r in conn.execute(
         "SELECT DISTINCT season_number FROM viewings WHERE title_id = ? AND season_number IS NOT NULL "
         "AND episode_number IS NULL", (title_id,))]
@@ -60,9 +63,13 @@ def fill_episode_numbers(conn: sqlite3.Connection, tmdb: TMDB, title_id: int, tm
         except Exception:
             continue  # Netflix "Part 2" may not map to a TMDB season number
         by_name = {normalize(e["name"]): e["episode_number"] for e in episodes if e.get("name")}
-        for v in conn.execute("SELECT id, episode_title FROM viewings WHERE title_id = ? AND season_number = ? "
-                              "AND episode_number IS NULL", (title_id, season_number)).fetchall():
+        numbers = {e["episode_number"] for e in episodes}
+        for v in conn.execute("SELECT id, season_label, episode_title FROM viewings WHERE title_id = ? "
+                              "AND season_number = ? AND episode_number IS NULL", (title_id, season_number)).fetchall():
             number = by_name.get(normalize(v["episode_title"] or ""))
+            if number is None:
+                generic = generic_episode_number(v["season_label"], v["episode_title"])
+                number = generic if generic in numbers else None
             if number:
                 conn.execute("UPDATE viewings SET episode_number = ? WHERE id = ?", (number, v["id"]))
                 filled += 1
