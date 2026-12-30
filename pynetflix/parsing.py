@@ -20,6 +20,12 @@ _SEASON_RE = re.compile(
     re.IGNORECASE,
 )
 _SINGLE_SEASON_RE = re.compile(r"^(limited series|miniseries|mini-series)$", re.IGNORECASE)
+# Labels that count real seasons. "Part 2" or "Volume 3" may be half of one, so they're not here.
+_TRUE_SEASON_RE = re.compile(
+    r"(?:(?:season|series|temporada|staffel|saison|sezonul) \w+|limited series|mini ?series)")
+# Whole episode titles that are only a number. "Chapter 9" isn't here: The Mandalorian (and House
+# of Cards) keep counting chapters across seasons, so it isn't the number within the season.
+_GENERIC_EPISODE_RE = re.compile(r"(?:episode|episodio|episodul|folge) (\d+)")
 _EPISODE_NUM_RE = re.compile(r"\s*\((?:episode|ep\.?)\s*(\d+)\)\s*$", re.IGNORECASE)
 
 
@@ -41,6 +47,16 @@ def season_number_from_label(label: str) -> int | None:
     if _SINGLE_SEASON_RE.match(label.strip()):
         return 1
     return None
+
+
+def generic_episode_number(season_label: str | None, episode_title: str | None) -> int | None:
+    """The number in a title that is nothing but one ("Season 1", "Episode 3" -> 3), else None.
+
+    None too when the label isn't a plain season, as the number may then not be the season's own."""
+    if not _TRUE_SEASON_RE.fullmatch(normalize(season_label or "")):
+        return None
+    m = _GENERIC_EPISODE_RE.fullmatch(normalize(episode_title or ""))
+    return int(m.group(1)) if m else None
 
 
 def _is_season_marker(segment: str, show: str) -> bool:

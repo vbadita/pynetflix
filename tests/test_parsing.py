@@ -1,6 +1,6 @@
 import pytest
 
-from pynetflix.parsing import normalize, parse_duration, parse_title
+from pynetflix.parsing import generic_episode_number, normalize, parse_duration, parse_title
 
 
 @pytest.mark.parametrize("raw, name, kind, season, episode, ep_num", [
@@ -31,3 +31,19 @@ def test_helpers():
     assert normalize("鬼滅の刃") != normalize("오징어 게임")
     assert parse_duration("01:02:03") == 3723
     assert parse_duration("") is None
+
+
+@pytest.mark.parametrize("label, episode, number", [
+    ("Season 1", "Episode 3", 3),
+    ("Sezonul 2", "Episodul 12", 12),
+    ("Staffel 1", "Folge 4", 4),
+    ("Saison 1", "Épisode 5", 5),
+    ("Limited Series", "Episode 2", 2),
+    ("Part 2", "Episode 3", None),       # may be the middle of a season
+    ("Season 2", "Chapter 9", None),     # chapters often keep counting across seasons
+    ("Season 1", "Episode 3: The End", None),
+    ("Season 1", "Secrets", None),
+    (None, None, None),
+])
+def test_generic_episode_number(label, episode, number):
+    assert generic_episode_number(label, episode) == number
