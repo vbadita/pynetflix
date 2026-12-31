@@ -438,10 +438,10 @@ def test_check_availability_survives_tmdb_errors(conn):
     class FlakyTMDB(FakeTMDB):
         broken: set[int] = set()
 
-        def watch_providers(self, tmdb_id, kind):
+        def details(self, tmdb_id, kind):
             if tmdb_id in self.broken:
                 raise requests.HTTPError("404 Client Error: Not Found")
-            return super().watch_providers(tmdb_id, kind)
+            return super().details(tmdb_id, kind)
 
     import_viewing_activity_csv(conn, FIXTURES / "NetflixViewingHistory.csv", "Valentin")
     tmdb = FlakyTMDB()
@@ -459,6 +459,34 @@ def test_check_availability_survives_tmdb_errors(conn):
 
     report = watch(conn, tmdb, "RO")
     assert report["failed"] == 1 and report["checked"] == total - 1
+
+
+def test_check_availability_notices_new_seasons(conn, tmp_path):
+    path = tmp_path / "history.csv"
+    path.write_text('Title,Date\n"Our Planet: Season 1: One Planet","4/10/19"\n"The Irishman","4/11/19"\n')
+    import_viewing_activity_csv(conn, path, "Valentin")
+    key = ("series", "our planet")
+    tmdb = FakeTMDB()
+    enrich_titles(conn, tmdb, "RO")
+
+    def our_planet():
+        return next(a for a in stats.abandoned(conn) if a["title"] == "Our Planet")
+
+    assert our_planet()["new_season_available"] is False
+
+    # Season 2 comes out later. The daily check must pick it up, without a full `enrich --refresh`.
+    tmdb.CATALOG = {**FakeTMDB.CATALOG, key: {**FakeTMDB.CATALOG[key], "number_of_seasons": 2,
+                                              "number_of_episodes": 12, "last_air_date": "2023-06-14"}}
+    r = check_availability(conn, tmdb, "RO")
+    assert (r.checked, r.still_available, r.failed) == (2, 2, 0)
+    show = our_planet()
+    assert show["new_season_available"] is True and show["new_episodes_since_you_stopped"] is True
+    assert (show["total_seasons"], show["total_episodes"]) == (2, 12)
+
+    # A sparse TMDB answer must not wipe what is already known.
+    tmdb.CATALOG = {**tmdb.CATALOG, key: {"id": FakeTMDB.CATALOG[key]["id"]}}
+    check_availability(conn, tmdb, "RO")
+    assert (our_planet()["total_seasons"], our_planet()["total_episodes"]) == (2, 12)
 
 
 def test_enrich_survives_tmdb_errors(conn):

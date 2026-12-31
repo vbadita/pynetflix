@@ -91,9 +91,23 @@ def resolve_country(conn: sqlite3.Connection, configured: str | None, default: s
     return row["country"].upper() if row else default
 
 
+def _update_season_counts(conn: sqlite3.Connection, title_id: int, details: dict) -> None:
+    """Store a series' current season/episode counts; a field TMDB leaves out keeps its old value."""
+    conn.execute(
+        """UPDATE titles SET total_seasons = COALESCE(?, total_seasons),
+               total_episodes = COALESCE(?, total_episodes),
+               last_air_date = COALESCE(?, last_air_date), series_status = COALESCE(?, series_status)
+           WHERE id = ?""",
+        (details.get("number_of_seasons"), details.get("number_of_episodes"),
+         details.get("last_air_date"), details.get("status"), title_id))
+
+
 def check_availability(conn: sqlite3.Connection, tmdb: TMDB, country: str,
                        only_status: str | None = None) -> AvailabilityResult:
-    """Re-check every enriched title against TMDB's Netflix listing for ``country``."""
+    """Re-check every enriched title against TMDB's Netflix listing for ``country``.
+
+    Season and episode counts of series are refreshed along the way, so ``abandoned`` notices a
+    season that came out after the show was enriched."""
     result = AvailabilityResult()
     query = "SELECT id, kind, tmdb_id, netflix_status FROM titles WHERE tmdb_id IS NOT NULL"
     params: tuple = ()
@@ -102,7 +116,13 @@ def check_availability(conn: sqlite3.Connection, tmdb: TMDB, country: str,
         params = (only_status,)
     for row in conn.execute(query, params).fetchall():
         try:
-            providers = tmdb.watch_providers(row["tmdb_id"], row["kind"])
+            if row["kind"] == "series":
+                # One request either way: the details carry the providers and the season counts.
+                details = tmdb.details(row["tmdb_id"], "series")
+                providers = details.get("watch/providers", {}).get("results", {})
+            else:
+                details = None
+                providers = tmdb.watch_providers(row["tmdb_id"], row["kind"])
         except requests.RequestException:
             # One bad lookup (a TMDB id that was deleted, a timeout, a 5xx) shouldn't abort the
             # daily run for every other title. Leave this one as it was and retry next time.
@@ -111,6 +131,8 @@ def check_availability(conn: sqlite3.Connection, tmdb: TMDB, country: str,
         available = on_netflix(providers, country)
         with conn:
             record_availability(conn, row["id"], country, available)
+            if details:
+                _update_season_counts(conn, row["id"], details)
         result.checked += 1
         if available:
             result.still_available += 1
