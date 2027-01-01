@@ -1,12 +1,14 @@
 import json
+import time
 
 import pytest
 from conftest import FIXTURES, FakeTMDB
 
-from pynetflix import exporters
+from pynetflix import db, exporters
 from pynetflix.enrich import enrich_titles
 from pynetflix.exporters import Trakt
 from pynetflix.importers import import_data_export
+from pynetflix.parsing import parse_title
 
 
 class FakeResponse:
@@ -26,15 +28,21 @@ class FakeResponse:
 class FakeSession:
     """Records requests and replays queued responses (a default response when the queue is empty)."""
 
-    def __init__(self, responses=None, default=None):
+    def __init__(self, responses=None, default=None, history=None):
         self.headers = {}
         self.calls = []
         self.responses = list(responses or [])
         self.default = default or FakeResponse()
+        self.gets = []
+        self.history = list(history or [])  # queued answers to GET /sync/history (then: no plays)
 
     def post(self, url, json=None, **kw):
         self.calls.append((url, json))
         return self.responses.pop(0) if self.responses else self.default
+
+    def get(self, url, params=None, **kw):
+        self.gets.append((url, params))
+        return self.history.pop(0) if self.history else FakeResponse(body=[])
 
 
 def make_trakt(tmp_path, session, token=True):
@@ -321,3 +329,80 @@ def test_cli_trakt_network_error_exits_cleanly(tmp_path, monkeypatch):
     monkeypatch.setattr(Trakt, "push_history", offline)
     with pytest.raises(SystemExit, match="Trakt request failed: Failed to resolve"):
         cli.main(["--db", str(tmp_path / "t.db"), "trakt", "push"])
+
+
+def trakt_history(payloads):
+    """Trakt's GET /sync/history items for plays posted earlier."""
+    items = []
+    for p in payloads:
+        items += [{"type": "movie", "watched_at": m["watched_at"][:19] + ".000Z", "movie": {"ids": m["ids"]}}
+                  for m in p["movies"]]
+        items += [{"type": "episode", "watched_at": e["watched_at"][:19] + ".000Z", "show": {"ids": s["ids"]},
+                   "episode": {"season": season["number"], "number": e["number"]}}
+                  for s in p["shows"] for season in s["seasons"] for e in season["episodes"]]
+    return items
+
+
+def test_second_push_sends_nothing_twice(conn, tmp_path):
+    enriched(conn)
+    first = FakeSession()
+    make_trakt(tmp_path, first).push_history(conn)
+    items = trakt_history(p for _, p in first.calls)
+    assert len(items) > 1
+
+    # Spread over two pages: both have to be read.
+    pages = {"X-Pagination-Page-Count": "2"}
+    second = FakeSession(history=[FakeResponse(body=items[:1], headers=pages),
+                                  FakeResponse(body=items[1:], headers=pages)])
+    result = make_trakt(tmp_path, second).push_history(conn)
+    assert second.calls == []
+    assert [params["page"] for _, params in second.gets] == [1, 2]
+    assert result["already_on_trakt"] >= len(items)
+
+
+def add_movie(conn, profile, day, watched_at=None):
+    parsed = parse_title("The Irishman")
+    title_id = db.get_or_create_title(conn, parsed)
+    conn.execute("UPDATE titles SET tmdb_id = 398978 WHERE id = ?", (title_id,))
+    db.upsert_viewing(conn, profile_id=db.get_or_create_profile(conn, profile), title_id=title_id, parsed=parsed,
+                      raw_title="The Irishman", watched_on=day, source="csv", watched_at=watched_at)
+
+
+def irishman(watched_at):
+    return {"type": "movie", "watched_at": watched_at, "movie": {"ids": {"tmdb": 398978}}}
+
+
+def test_push_sends_only_the_days_trakt_lacks(conn, tmp_path):
+    add_movie(conn, "Ana", "2024-03-01", "2024-03-01T18:30:00Z")
+    add_movie(conn, "Ana", "2024-05-01")
+    add_movie(conn, "Bob", "2024-05-01")  # watched together: one play
+    # Pushed from the CSV before the data export gave the start time.
+    session = FakeSession(history=[FakeResponse(body=[irishman("2024-03-01T20:00:00.000Z")])])
+    result = make_trakt(tmp_path, session).push_history(conn, since="2024-03-01")
+    assert session.gets[0][1]["start_at"] == "2024-02-29T00:00:00Z"
+    assert [m["watched_at"] for m in session.calls[0][1]["movies"]] == ["2024-05-01T20:00:00Z"]
+    assert result["already_on_trakt"] == 2
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs tzset")
+def test_push_compares_local_days(conn, tmp_path, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    add_movie(conn, "Ana", "2024-03-02", "2024-03-01T22:00:00Z")  # 07:00 on the 2nd in Tokyo
+    add_movie(conn, "Ana", "2024-06-01")
+    session = FakeSession(history=[FakeResponse(body=[irishman("2024-03-01T22:00:00.000Z"),
+                                                      irishman("2024-06-01T20:00:00.000Z")])])
+    assert make_trakt(tmp_path, session).push_history(conn)["already_on_trakt"] == 2
+    assert session.calls == []
+
+
+def test_reading_trakt_history_refreshes_a_rejected_token(conn, tmp_path):
+    enriched(conn)
+    session = FakeSession(responses=[FakeResponse(body={"access_token": "fresh", "refresh_token": "ref2"})],
+                          history=[FakeResponse(status_code=401)])
+    t = make_trakt(tmp_path, session, token=False)
+    write_token(t)
+    t.push_history(conn)
+    assert len(session.gets) == 2  # asked again with the new token
+    assert [url.rsplit("/", 1)[1] for url, _ in session.calls] == ["token", "history"]
+    assert session.headers["Authorization"] == "Bearer fresh"
