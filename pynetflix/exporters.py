@@ -5,11 +5,14 @@ import io
 import json
 import sqlite3
 import time
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import requests
 
 from .config import write_private
+from .db import local_date
 from .stats import iso_day
 from .tmdb import retry_after_seconds
 
@@ -19,6 +22,8 @@ TOKEN_REFRESH_MARGIN = 3600  # refresh this many seconds before the access token
 DEVICE_SLOW_DOWN_SECONDS = 5  # RFC 8628: add this to the poll interval on "slow down"
 # Trakt allows about one authenticated POST per second and answers 429 + Retry-After beyond that.
 RATE_LIMIT_RETRIES = 5
+HISTORY_PAGE_SIZE = 100  # plays per page when reading back what's already on Trakt
+UNKNOWN_TIME = "20:00:00"  # sent (as UTC) for viewings known only by day, e.g. from the CSV
 # Final answers from Trakt's device token endpoint (anything else unexpected is raised as-is).
 DEVICE_CODE_ERRORS = {
     404: "the device code is invalid",
@@ -128,21 +133,24 @@ class Trakt:
         return new
 
     def _post_with_retry(self, url: str, payload: dict) -> requests.Response:
-        """POST, waiting out Trakt's rate limit (429) instead of failing a long push halfway."""
+        return self._with_retry(lambda: self.session.post(url, json=payload))
+
+    def _with_retry(self, send: Callable[[], requests.Response]) -> requests.Response:
+        """Send a request, waiting out Trakt's rate limit (429) instead of failing a long push halfway."""
         for attempt in range(RATE_LIMIT_RETRIES):
-            resp = self.session.post(url, json=payload)
+            resp = send()
             if resp.status_code != 429:
                 break
             time.sleep(retry_after_seconds(resp.headers.get("Retry-After"), 2 ** attempt))
         else:
-            resp = self.session.post(url, json=payload)
+            resp = send()
         if resp.status_code == 401:
             # The token was revoked on trakt.tv (or is older than its recorded lifetime says).
             # Refresh it once and re-send; if that's not possible, ask for a new login.
             if self._token.get("refresh_token") and not self._refreshed:
                 self._use_token(self._refresh(self._token))
                 self._refreshed = True
-                return self._post_with_retry(url, payload)
+                return self._with_retry(send)
             raise RuntimeError("Trakt rejected the saved login. Run: pynetflix trakt login")
         resp.raise_for_status()
         return resp
@@ -163,9 +171,46 @@ class Trakt:
             self._refreshed = True
         self._use_token(token)
 
+    def _plays_on_trakt(self, since: str | None = None) -> set[tuple]:
+        """What's already in your Trakt history, as (tmdb id, season, episode, day) keys
+        (season and episode are None for movies)."""
+        params: dict = {"limit": HISTORY_PAGE_SIZE}
+        if since and since > date.min.isoformat():
+            # A day early: start_at is UTC, ``since`` is a local day.
+            params["start_at"] = f"{date.fromisoformat(since) - timedelta(days=1)}T00:00:00Z"
+        plays: set[tuple] = set()
+        page = 1
+        while True:
+            query = {**params, "page": page}
+            resp = self._with_retry(lambda query=query: self.session.get(
+                f"{TRAKT_API}/sync/history", params=query, timeout=20))
+            items = resp.json()
+            for item in items:
+                if not item.get("watched_at"):
+                    continue
+                if item.get("type") == "movie":
+                    key = (item["movie"]["ids"].get("tmdb"), None, None)
+                elif item.get("type") == "episode":
+                    episode = item["episode"]
+                    key = (item["show"]["ids"].get("tmdb"), episode["season"], episode["number"])
+                else:
+                    continue
+                stamp = item["watched_at"][:19]  # "2024-03-01T21:10:00.000Z"
+                plays.add((*key, local_date(datetime.fromisoformat(stamp))))
+                if stamp.endswith(UNKNOWN_TIME):
+                    # Our stand-in time: the date is the day itself, even where 20:00 UTC is tomorrow.
+                    plays.add((*key, stamp[:10]))
+            pages = resp.headers.get("X-Pagination-Page-Count")
+            if not items or (pages and page >= int(pages)):
+                return plays
+            page += 1
+
     def push_history(self, conn: sqlite3.Connection, profile: str | None = None,
                      since: str | None = None, batch: int = 200) -> dict:
-        """Add watched movies and episodes to Trakt history. Needs TMDB-enriched titles."""
+        """Add watched movies and episodes to Trakt history. Needs TMDB-enriched titles.
+
+        Posting a play again can add it a second time, so what Trakt already has for the same day
+        (an earlier push, a scrobbler) is left out. That also makes an interrupted push safe to re-run."""
         since = iso_day(since, "since")
         self._auth()
         where, params = ["t.tmdb_id IS NOT NULL"], []
@@ -178,9 +223,17 @@ class Trakt:
                 FROM viewings v JOIN titles t ON t.id = v.title_id JOIN profiles p ON p.id = v.profile_id
                 WHERE {' AND '.join(where)} ORDER BY v.watched_on""", params).fetchall()
 
-        movies, shows, skipped = [], {}, 0
+        on_trakt = self._plays_on_trakt(since) if rows else set()
+        movies, shows, skipped, already = [], {}, 0, 0
         for r in rows:
-            watched_at = r["watched_at"] or f"{r['watched_on']}T20:00:00Z"
+            watched_at = r["watched_at"] or f"{r['watched_on']}T{UNKNOWN_TIME}Z"
+            if r["kind"] == "movie" or (r["season_number"] and r["episode_number"]):
+                episode = (None, None) if r["kind"] == "movie" else (r["season_number"], r["episode_number"])
+                play = (r["tmdb_id"], *episode, r["watched_on"])
+                if play in on_trakt:
+                    already += 1
+                    continue
+                on_trakt.add(play)  # two profiles watching together is one play, as on a re-run
             if r["kind"] == "movie":
                 movies.append({"ids": {"tmdb": r["tmdb_id"]}, "watched_at": watched_at})
             elif r["season_number"] and r["episode_number"]:
@@ -200,4 +253,4 @@ class Trakt:
             body = resp.json().get("added", {})
             added["movies"] += body.get("movies", 0)
             added["episodes"] += body.get("episodes", 0)
-        return {**added, "skipped_without_episode_number": skipped}
+        return {**added, "already_on_trakt": already, "skipped_without_episode_number": skipped}
