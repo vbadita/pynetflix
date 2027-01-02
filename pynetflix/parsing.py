@@ -14,18 +14,23 @@ _WORD_NUMBERS = {
     "seven": 7, "eight": 8, "nine": 9, "ten": 10,
 }
 
-_SEASON_RE = re.compile(
-    r"^(?:season|series|part|volume|vol\.?|book|chapter|collection|temporada|staffel|saison|sezonul)"
-    r"\s+(\d+|" + "|".join(_WORD_NUMBERS) + r")$",
-    re.IGNORECASE,
-)
-_SINGLE_SEASON_RE = re.compile(r"^(limited series|miniseries|mini-series)$", re.IGNORECASE)
+# Labels are matched after normalize(), so these are lower case and without accents ("Säsong" -> "sasong").
+# English, Spanish/Portuguese, German, French, Romanian, Italian, Dutch, Swedish, Danish,
+# Norwegian, Polish/Turkish, Finnish.
+_SEASON_WORDS = ("season|series|temporada|staffel|saison|sezonul|stagione|seizoen|sasong|sæson|sesong|"
+                 "sezon|kausi")
+_PART_WORDS = "part|volume|vol|book|chapter|collection|parte|partea|partie|teil|deel|libro|livro|livre|buch"
+_NUMBER = r"(\d+|" + "|".join(_WORD_NUMBERS) + ")"
+_SEASON_RE = re.compile(rf"(?:{_SEASON_WORDS}|{_PART_WORDS}) {_NUMBER}")
+_NUMBER_FIRST_SEASON_RE = re.compile(r"(\d+) sezon")  # Turkish: "1. Sezon"
+_SINGLE_SEASON_RE = re.compile(r"limited series|mini ?series?|serie limitada")
 # Labels that count real seasons. "Part 2" or "Volume 3" may be half of one, so they're not here.
 _TRUE_SEASON_RE = re.compile(
-    r"(?:(?:season|series|temporada|staffel|saison|sezonul) \w+|limited series|mini ?series)")
+    rf"(?:{_SEASON_WORDS}) \w+|{_NUMBER_FIRST_SEASON_RE.pattern}|{_SINGLE_SEASON_RE.pattern}")
 # Whole episode titles that are only a number. "Chapter 9" isn't here: The Mandalorian (and House
 # of Cards) keep counting chapters across seasons, so it isn't the number within the season.
-_GENERIC_EPISODE_RE = re.compile(r"(?:episode|episodio|episodul|folge) (\d+)")
+_GENERIC_EPISODE_RE = re.compile(
+    r"(?:episode|episodio|episodul|folge|aflevering|avsnitt|afsnit|odcinek|jakso) (\d+)|(\d+) bolum")
 _EPISODE_NUM_RE = re.compile(r"\s*\((?:episode|ep\.?)\s*(\d+)\)\s*$", re.IGNORECASE)
 
 
@@ -40,11 +45,13 @@ class ParsedTitle:
 
 
 def season_number_from_label(label: str) -> int | None:
-    m = _SEASON_RE.match(label.strip())
+    """The number in a season label in any of the supported languages ("Stagione 2" -> 2), else None."""
+    label = normalize(label)
+    m = _SEASON_RE.fullmatch(label) or _NUMBER_FIRST_SEASON_RE.fullmatch(label)
     if m:
-        value = m.group(1).lower()
-        return int(value) if value.isdigit() else _WORD_NUMBERS[value]
-    if _SINGLE_SEASON_RE.match(label.strip()):
+        value = m.group(1)
+        return _WORD_NUMBERS[value] if value in _WORD_NUMBERS else int(value)
+    if _SINGLE_SEASON_RE.fullmatch(label):
         return 1
     return None
 
@@ -56,7 +63,7 @@ def generic_episode_number(season_label: str | None, episode_title: str | None) 
     if not _TRUE_SEASON_RE.fullmatch(normalize(season_label or "")):
         return None
     m = _GENERIC_EPISODE_RE.fullmatch(normalize(episode_title or ""))
-    return int(m.group(1)) if m else None
+    return int(m.group(1) or m.group(2)) if m else None
 
 
 def _is_season_marker(segment: str, show: str) -> bool:

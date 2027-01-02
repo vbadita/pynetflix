@@ -59,7 +59,7 @@ def test_connect_clears_zero_durations_left_by_older_versions(tmp_path):
         old.execute("PRAGMA user_version = 2")
     old.close()
     conn = db.connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 3
     assert {h["duration_seconds"] for h in stats.history(conn)} == {None}
 
 
@@ -739,6 +739,39 @@ def test_connect_rebuilds_ascii_only_keys(tmp_path, monkeypatch):
     r = import_data_export(conn, export)
     assert (r.added, r.merged) == (1, 4)
     assert len(stats.titles(conn)) == 4
+
+
+def test_connect_reparses_season_labels_older_versions_did_not_know(tmp_path, monkeypatch):
+    from pynetflix import db, importers
+    from pynetflix.parsing import ParsedTitle
+
+    path = tmp_path / "old.db"
+    csv_file = tmp_path / "history.csv"
+    csv_file.write_text("Title,Date\n"
+                        "Star Trek: Discovery: Stagione 1: Lettere,2024-04-01\n"
+                        "Dark: Stagione 2: Segreti,2024-04-02\n"
+                        "Cosmos: Possible Worlds: Ladder to the Stars,2024-04-03\n", encoding="utf-8")
+
+    def old_parse(raw):  # no known season marker: show, label, rest
+        name, label, episode = raw.split(": ", 2)
+        return ParsedTitle(name=name, kind="series", season_label=label, episode_title=episode)
+
+    with monkeypatch.context() as m:
+        m.setattr(importers, "parse_title", old_parse)
+        old = db.connect(path)
+        import_viewing_activity_csv(old, csv_file, "Valentin")
+    with old:
+        star_trek = db.find_title(old, "Star Trek", "series")
+        old.execute("INSERT INTO availability_log VALUES (?, '2024-04-05', 'IT', 1)", (star_trek,))
+        old.execute("PRAGMA user_version = 3")
+    old.close()
+
+    conn = db.connect(path)
+    assert {(h["title"], h["season_number"], h["episode_title"]) for h in stats.history(conn)} == {
+        ("Star Trek: Discovery", 1, "Lettere"), ("Dark", 2, "Segreti"), ("Cosmos", None, "Ladder to the Stars")}
+    assert len(stats.titles(conn)) == 3  # the made-up "Star Trek" is gone
+    r = import_viewing_activity_csv(conn, csv_file, "Valentin")
+    assert (r.added, r.merged) == (0, 3)
 
 
 class _Resp:
