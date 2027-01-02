@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timezone, tzinfo
 from pathlib import Path
 
-from .parsing import ParsedTitle, ascii_normalize, fold, normalize, parse_title
+from .parsing import ParsedTitle, ascii_normalize, fold, normalize, parse_title, season_number_from_label
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
@@ -136,6 +136,10 @@ def connect(path: Path | str) -> sqlite3.Connection:
             # (a CSV re-import, a daily sync), so exports showed "0 seconds" for those rows.
             conn.execute("UPDATE viewings SET duration_seconds = NULL WHERE duration_seconds = 0")
             conn.execute("PRAGMA user_version = 3")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+        with conn:
+            _migrate_season_labels(conn)
+            conn.execute("PRAGMA user_version = 4")
     return conn
 
 
@@ -258,6 +262,46 @@ def _migrate_to_unicode_keys(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE viewings SET dedup_key = ? WHERE id = ?", (key, v["id"]))
         else:
             _merge_viewing(conn, v, clash["id"])
+
+
+def _migrate_season_labels(conn: sqlite3.Connection) -> None:
+    """Older versions didn't know season labels like "Stagione 1" or "Parte 2".
+
+    Those viewings have no season number, and "Star Trek: Discovery: Stagione 1: ..." was filed
+    under "Star Trek". Parse them again, or the next import would add each of them a second time.
+    """
+    left: set[int] = set()
+    for v in conn.execute("SELECT * FROM viewings WHERE season_label IS NOT NULL "
+                          "AND season_number IS NULL").fetchall():
+        number = season_number_from_label(v["season_label"])
+        if number is not None:
+            title_id = v["title_id"]
+            parsed = ParsedTitle(name="", kind="series", season_label=v["season_label"],
+                                 season_number=number, episode_title=v["episode_title"])
+        elif v["source"] in ("csv", "export"):  # sync gets the show's name from Netflix itself
+            parsed = parse_title(v["raw_title"])
+            if parsed.season_number is None:
+                continue
+            title_id = get_or_create_title(conn, parsed)
+            left.add(v["title_id"])
+        else:
+            continue
+        key = dedup_key(title_id, parsed, v["watched_on"])
+        clash = conn.execute("SELECT id FROM viewings WHERE profile_id = ? AND dedup_key = ? AND id != ?",
+                             (v["profile_id"], key, v["id"])).fetchone()
+        if clash:
+            _merge_viewing(conn, v, clash["id"])
+        else:
+            conn.execute("UPDATE viewings SET title_id = ?, season_label = ?, season_number = ?, "
+                         "episode_title = ?, dedup_key = ? WHERE id = ?",
+                         (title_id, parsed.season_label, parsed.season_number, parsed.episode_title,
+                          key, v["id"]))
+    # Drop a made-up show ("Star Trek") once nothing refers to it any more.
+    for title_id in left:
+        if not any(conn.execute(f"SELECT 1 FROM {table} WHERE title_id = ? LIMIT 1", (title_id,)).fetchone()
+                   for table in ("viewings", "ratings", "my_list", "title_aliases")):
+            conn.execute("DELETE FROM availability_log WHERE title_id = ?", (title_id,))
+            conn.execute("DELETE FROM titles WHERE id = ?", (title_id,))
 
 
 def get_or_create_profile(conn: sqlite3.Connection, name: str, guid: str | None = None) -> int:
